@@ -276,6 +276,12 @@
   .nilaibesar{font-size:54px;font-weight:900;line-height:1;margin-top:8px}
   .nilaibesar span{font-size:26px;color:var(--purple)}
   .modal-card .tiket-acts{padding:0 20px 20px}
+  .haribox{display:flex;gap:6px;flex-wrap:wrap}
+  .harichk{display:inline-flex;align-items:center;gap:5px;border:2px solid var(--ink);border-radius:999px;padding:5px 12px;font-size:12.5px;font-weight:800;cursor:pointer;background:var(--white);box-shadow:var(--s1);user-select:none}
+  .harichk.on{background:var(--ink);color:#fff}
+  .harichk input{margin:0;accent-color:var(--pink)}
+  .item.ag [data-agdetail]{cursor:pointer;border-radius:8px;transition:opacity .1s}
+  .item.ag [data-agdetail]:hover .t{text-decoration:underline}
   .nextbox .s,.ubahbaris .s{font-family:var(--sans);font-size:11.5px;font-weight:700;color:var(--slate600)}
   .swatches .swc{width:34px;height:30px;flex:none;padding:0;box-shadow:none;border-radius:9px}
   .swatches .sw{flex:none}
@@ -365,10 +371,6 @@
       <div class="fields">
         <div class="f"><label for="sUlang">Berlaku</label><select id="sUlang">
           <option value="mingguan">Setiap minggu</option><option value="sekali">Tanggal tertentu</option></select></div>
-        <div class="f" id="wrapSHari"><label for="sHari">Hari</label><select id="sHari"></select></div>
-        <div class="f" id="wrapSTgl" hidden><label for="sTgl">Tanggal</label><input id="sTgl" type="date"></div>
-        <div class="f"><label for="sMulai">Mulai</label><input id="sMulai" type="time" value="09:00"></div>
-        <div class="f"><label for="sSelesai">Selesai</label><input id="sSelesai" type="time" value="11:00"></div>
         <div class="f"><label for="sDurasi">Lama tiap sesi</label><select id="sDurasi">
           <option value="20">20 menit</option><option value="30" selected>30 menit</option>
           <option value="45">45 menit</option><option value="60">60 menit</option></select></div>
@@ -376,6 +378,9 @@
           <select id="sMode"><option>Daring</option><option>Luring</option><option>Daring/Luring</option></select></div>
         <div class="f"><label for="sLokasi">Tempat / tautan</label><input id="sLokasi" placeholder="Ruang dosen C-212"></div>
       </div>
+      <div class="subhead" style="margin:16px 0 10px">Rentang waktu — boleh beberapa, termasuk di hari yang sama</div>
+      <div id="slotRows"></div>
+      <button class="btn ghost" id="tambahSlot" type="button">Tambah rentang waktu</button>
       <div class="formact"><button class="btn" id="simpanSlot">Simpan jam</button>
         <button class="btn ghost" id="batalSlot">Batal</button></div>
     </div>
@@ -391,7 +396,7 @@
         <div class="f" id="wrapXTgl"><label for="xTgl" id="labelXTgl">Tanggal</label><input id="xTgl" type="date"></div>
         <div class="f" id="wrapXTglAkhir" hidden><label for="xTglAkhir" id="labelXTglAkhir">Sampai tanggal</label><input id="xTglAkhir" type="date">
           <div class="s" id="hintXSampai" hidden style="margin-top:4px;color:var(--slate600);font-size:11.5px">Kosongkan bila berlaku terus.</div></div>
-        <div class="f" id="wrapXHari" hidden><label for="xHari">Hari</label><select id="xHari"></select></div>
+        <div class="f wide" id="wrapXHari" hidden><label>Hari (boleh lebih dari satu)</label><div class="haribox" id="xHariBox"></div></div>
         <div class="f" id="wrapXMulai"><label for="xMulai">Mulai</label><input id="xMulai" type="time" value="13:00"></div>
         <div class="f" id="wrapXSelesai"><label for="xSelesai">Selesai</label><input id="xSelesai" type="time" value="15:00"></div>
         <div class="f wide"><label for="xLokasi">Tempat</label><input id="xLokasi" placeholder="Ruang sidang"></div>
@@ -690,7 +695,8 @@ async function muat(){
     data.aktivitas=(a.data||[]).map(x=>({id:x.id,judul:x.judul,ulang:x.ulang,hari:x.hari??2,
       tgl:x.tanggal_mulai||'',tglAkhir:x.tanggal_selesai||'',seharian:x.sepanjang_hari,
       mulai:jam5(x.jam_mulai||'00:00'),selesai:jam5(x.jam_selesai||'23:59'),lokasi:x.lokasi||'',
-      warna:x.warna||'',batal:Array.isArray(x.batal_tanggal)?x.batal_tanggal.map(String):[]}));
+      warna:x.warna||'',batal:Array.isArray(x.batal_tanggal)?x.batal_tanggal.map(String):[],
+      hariList:(Array.isArray(x.hari_list)&&x.hari_list.length?x.hari_list:[x.hari??2]).map(Number)}));
     data.berkas=(b.data||[]).map(x=>({id:x.id,judul:x.judul,kelasId:x.kelas_id,jenis:x.jenis,
       tgl:x.tanggal,url:x.url||'',cat:x.catatan||''}));
     data.pengumuman=(p.data||[]).map(x=>({id:x.id,judul:x.judul,isi:x.isi,
@@ -755,7 +761,7 @@ function kelasEvents(k){
 /* Aktivitas: warna sendiri; mingguan bisa dibatasi (mulai–sampai) dan punya tanggal batal */
 function kenaAktivitas(a,iso,w,tampilBatal){
   let ok;
-  if(a.ulang==='mingguan')ok=a.hari===w&&(!a.tgl||iso>=a.tgl)&&(!a.tglAkhir||iso<=a.tglAkhir);
+  if(a.ulang==='mingguan')ok=(a.hariList&&a.hariList.length?a.hariList:[a.hari]).includes(w)&&(!a.tgl||iso>=a.tgl)&&(!a.tglAkhir||iso<=a.tglAkhir);
   else if(a.ulang==='rentang')ok=a.tgl<=iso&&iso<=(a.tglAkhir||a.tgl);
   else ok=a.tgl===iso;
   if(!ok)return false;
@@ -909,12 +915,21 @@ const bacaSesiRows=()=>[...$('#sesiRows').children].map(r=>({
   jam_mulai:r.querySelector('[data-k="mulaiJam"]').value,
   jam_selesai:r.querySelector('[data-k="selesaiJam"]').value,
   ruang:r.querySelector('[data-k="ruang"]').value.trim()||'—'}));
+function barisSlot(sl){const d=document.createElement('div');d.className='sesirow';const mg=$('#sUlang').value==='mingguan';
+  d.innerHTML=`<div class="f slot-hari"${mg?'':' hidden'}><label>Hari</label><select data-k="hari">${hari.map((h,i)=>`<option value="${i}"${i===(sl&&sl.hari!=null?sl.hari:2)?' selected':''}>${h}</option>`).join('')}</select></div>
+    <div class="f slot-tgl"${mg?' hidden':''}><label>Tanggal</label><input type="date" data-k="tgl" value="${sl&&sl.tgl?sl.tgl:today()}"></div>
+    <div class="f"><label>Mulai</label><input type="time" data-k="mulai" value="${sl&&sl.mulai?sl.mulai:'09:00'}"></div>
+    <div class="f"><label>Selesai</label><input type="time" data-k="selesai" value="${sl&&sl.selesai?sl.selesai:'11:00'}"></div>
+    <div><button class="linkbtn" type="button" data-hapus="1">Hapus</button></div>`;
+  d.querySelector('[data-hapus]').onclick=()=>{if($('#slotRows').children.length<2){toast('Butuh minimal satu rentang waktu.');return;}d.remove();};
+  return d;}
+const isiSlotRows=list=>{const w=$('#slotRows');w.innerHTML='';(list&&list.length?list:[null]).forEach(sl=>w.appendChild(barisSlot(sl)));};
 
 function isiFormSlot(id){const s=data.slot.find(s=>s.id===id);edit.slot=id;
-  $('#sUlang').value=s.ulang;$('#sHari').value=s.hari??2;$('#sTgl').value=s.tgl||today();
-  $('#sMulai').value=s.mulai;$('#sSelesai').value=s.selesai;$('#sDurasi').value=s.durasi;
-  $('#sMode').value=s.modeB;$('#sLokasi').value=s.lokasi||'';
-  $('#sUlang').onchange();$('#judulFormSlot').textContent='Ubah jam bimbingan';
+  $('#sUlang').value=s.ulang;
+  $('#sDurasi').value=s.durasi;$('#sMode').value=s.modeB;$('#sLokasi').value=s.lokasi||'';
+  isiSlotRows([{hari:s.hari,tgl:s.tgl,mulai:s.mulai,selesai:s.selesai}]);
+  $('#judulFormSlot').textContent='Ubah jam bimbingan';
   $('#simpanSlot').textContent='Perbarui jam';bukaForm('#formSlot','#toggleSlot','Tutup');}
 function isiFormBerkas(id){const b=data.berkas.find(b=>b.id===id);edit.berkas=id;
   $('#bJudul').value=b.judul;$('#bKelas').value=b.kelasId;$('#bJenis').value=b.jenis;
@@ -926,9 +941,9 @@ function isiFormPeng(id){const p=data.pengumuman.find(p=>p.id===id);edit.peng=id
   $('#judulFormPeng').textContent='Ubah pengumuman';$('#simpanPeng').textContent='Perbarui pengumuman';
   bukaForm('#formPeng','#togglePeng','Tutup');}
 function resetForm(k){edit[k]=null;
-  if(k==='slot'){$('#judulFormSlot').textContent='Jam bimbingan';$('#simpanSlot').textContent='Simpan jam';}
+  if(k==='slot'){$('#judulFormSlot').textContent='Jam bimbingan';$('#simpanSlot').textContent='Simpan jam';isiSlotRows(null);}
   if(k==='akt'){$('#judulFormAkt').textContent='Aktivitas yang menutup jam';$('#simpanAkt').textContent='Simpan aktivitas';
-    $('#xJudul').value='';$('#xLokasi').value='';$('#xSeharian').checked=false;_xBatal=[];gambarXBatal();
+    $('#xJudul').value='';$('#xLokasi').value='';$('#xSeharian').checked=false;_xBatal=[];gambarXBatal();buatHariBox(null);
     buatSwatch('#xWarna',warnaBebas(data.aktivitas.map(a=>a.warna||'')));aturFormAkt();}
   if(k==='kelas'){$('#judulFormKelas').textContent='Kelas baru';$('#simpanKelas').textContent='Simpan kelas';
     ['#kKode','#kNama','#kJml','#kUtsTgl','#kUtsMulai','#kUtsSelesai','#kUtsRuang','#kUasTgl','#kUasMulai','#kUasSelesai','#kUasRuang'].forEach(s=>$(s).value='');$('#kPekan').value=16;$('#kMulai').value=today();isiSesiRows(null);
@@ -947,8 +962,6 @@ function fillSelects(){
   $('#pKelas').innerHTML='<option value="semua">Semua mahasiswa</option>'+o;
   if(aK)$('#aKelas').value=aK; if(bK)$('#bKelas').value=bK; if(pK)$('#pKelas').value=pK;
   const h=hari.map((x,i)=>`<option value="${i}">${x}</option>`).join('');
-  if(!$('#sHari').innerHTML){$('#sHari').innerHTML=h;$('#sHari').value=2;}
-  if(!$('#xHari').innerHTML){$('#xHari').innerHTML=h;$('#xHari').value=2;}
   const simpan=$('#aSlot').value;
   $('#aSlot').innerHTML=kosong.map(s=>`<option value="${s.iso}|${s.jam}|${s.durasi}">${fmtS(s.iso)} · ${s.jam}–${s.akhir} · ${esc(s.modeB)}</option>`).join('')
     +'<option value="lain">Ajukan waktu sendiri (di luar jam bimbingan)</option>';
@@ -983,7 +996,10 @@ $('#batalBerkas').onclick=()=>tutup('#toggleBerkas','berkas');
 $('#batalPeng').onclick=()=>tutup('#togglePeng','peng');
 $('#aSlot').onchange=aturSlotForm;
 ['#aTgl','#aJam','#aDur'].forEach(s=>$(s).onchange=cekWaktuUsulan);
-$('#sUlang').onchange=()=>{const m=$('#sUlang').value==='mingguan';$('#wrapSHari').hidden=!m;$('#wrapSTgl').hidden=m;};
+$('#sUlang').onchange=()=>{const m=$('#sUlang').value==='mingguan';
+  document.querySelectorAll('#slotRows .slot-hari').forEach(e=>e.hidden=!m);
+  document.querySelectorAll('#slotRows .slot-tgl').forEach(e=>e.hidden=m);};
+$('#tambahSlot').onclick=()=>$('#slotRows').appendChild(barisSlot(null));
 $('#xSeharian').onchange=aturFormAkt;
 $('#tambahSesi').onclick=()=>$('#sesiRows').appendChild(barisSesi(null));
 
@@ -1034,17 +1050,20 @@ $('#kirimAjuan').onclick=async()=>{
   render();toast('Pengajuan terkirim. Simpan kode aksesmu.');};
 
 $('#simpanSlot').onclick=async()=>{
-  const mulai=$('#sMulai').value,selesai=$('#sSelesai').value,ulang=$('#sUlang').value;
-  if(!mulai||!selesai||toMin(selesai)<=toMin(mulai))return toast('Jam selesai harus setelah jam mulai.');
-  if(ulang==='sekali'&&!$('#sTgl').value)return toast('Pilih tanggalnya dulu.');
-  const isi={dosen_id:dosenId,ulang,hari:ulang==='mingguan'?+$('#sHari').value:null,
-    tanggal:ulang==='sekali'?$('#sTgl').value:null,jam_mulai:mulai,jam_selesai:selesai,
-    durasi_menit:+$('#sDurasi').value,cara:$('#sMode').value,lokasi:$('#sLokasi').value.trim()||null};
-  const{error}=edit.slot?await sb.from('slot_bimbingan').update(isi).eq('id',edit.slot)
-                        :await sb.from('slot_bimbingan').insert(isi);
+  const ulang=$('#sUlang').value,durasi=+$('#sDurasi').value,cara=$('#sMode').value,lokasi=$('#sLokasi').value.trim()||null;
+  const rows=[...$('#slotRows').children].map(r=>({hari:+r.querySelector('[data-k="hari"]').value,
+    tgl:r.querySelector('[data-k="tgl"]').value,mulai:r.querySelector('[data-k="mulai"]').value,selesai:r.querySelector('[data-k="selesai"]').value}));
+  for(const r of rows){if(!r.mulai||!r.selesai||toMin(r.selesai)<=toMin(r.mulai))return toast('Tiap rentang: jam selesai harus setelah jam mulai.');
+    if(ulang==='sekali'&&!r.tgl)return toast('Pilih tanggal untuk tiap rentang.');}
+  const buat=r=>({dosen_id:dosenId,ulang,hari:ulang==='mingguan'?r.hari:null,tanggal:ulang==='sekali'?r.tgl:null,
+    jam_mulai:r.mulai,jam_selesai:r.selesai,durasi_menit:durasi,cara,lokasi});
+  let error;
+  if(edit.slot){({error}=await sb.from('slot_bimbingan').update(buat(rows[0])).eq('id',edit.slot));
+    if(!error&&rows.length>1)({error}=await sb.from('slot_bimbingan').insert(rows.slice(1).map(buat)));}
+  else ({error}=await sb.from('slot_bimbingan').insert(rows.map(buat)));
   if(error)return gagal(error,'Gagal menyimpan.');
   const ubah=!!edit.slot;$('#toggleSlot').click();resetForm('slot');
-  await muat();toast(ubah?'Jam bimbingan diperbarui':'Jam bimbingan dibuka');};
+  await muat();toast(ubah?'Jam bimbingan diperbarui':(rows.length>1?rows.length+' rentang jam dibuka':'Jam bimbingan dibuka'));};
 
 $('#simpanBerkas').onclick=async()=>{
   const judul=$('#bJudul').value.trim();
@@ -1084,7 +1103,7 @@ $('#ubahProfil').onclick=async()=>{
   if(error)return gagal(error,'Gagal menyimpan.');muat();};
 
 ['#aTgl','#bTgl','#xTgl','#xTglAkhir','#sTgl','#kMulai','#kkTgl'].forEach(s=>{if($(s))$(s).value=today();});
-isiSesiRows(null);aturFormAkt();
+isiSesiRows(null);isiSlotRows(null);buatHariBox(null);aturFormAkt();
 sb.auth.getSession().then(({data:s})=>{buka=!!s.session;mode=buka?'dosen':'mahasiswa';muat();});
 
 /* ===== Tambahan: tiket, preview, jadwal kuliah, keaktifan (detail+hapus+edit) ===== */
@@ -1249,12 +1268,13 @@ function itemAgenda(e){
     else if(e.tipe==='ganti'&&e.pid)aksi=`<button class="linkbtn" data-ag="kls-pulih|${i}">Hapus pengganti</button>`;
     else if(e.tipe==='akt')aksi=e.status==='batal'?`<button class="linkbtn" data-ag="akt-pulih|${i}">Aktifkan lagi</button>`:`<button class="linkbtn" data-ag="akt-batal|${i}">Batalkan tanggal ini</button>`;}
   return `<div class="item ag ${e.status||''} ${e.tipe==='ujian'?'ujian':''}" style="border-left:10px solid ${e.warna}">
-    <div style="flex:1;min-width:170px"><div class="t">${esc(e.judul)}</div>
+    <div style="flex:1;min-width:170px" data-agdetail="${i}" title="Klik untuk rincian"><div class="t">${esc(e.judul)}</div>
     <div class="s">${jamEv(e)}${e.ruang?' · '+esc(e.ruang):''}</div>
     ${e.statusText?`<div style="margin-top:5px"><span class="chipstat" style="background:${STATUS_WARNA[e.status]||'var(--yellow);color:var(--ink)'}">${esc(e.statusText)}</span></div>`:''}
     ${e.info?`<div class="s" style="margin-top:3px">${esc(e.info)}</div>`:''}</div>
     ${aksi?`<div style="display:flex;gap:10px;flex-wrap:wrap">${aksi}</div>`:''}</div>`;}
-function pasangAksi(root){root.querySelectorAll('[data-ag]').forEach(b=>b.onclick=()=>{const[a,i]=b.dataset.ag.split('|');aksiAgenda(a,_agReg[+i]);});}
+function pasangAksi(root){root.querySelectorAll('[data-ag]').forEach(b=>b.onclick=e=>{e.stopPropagation();const[a,i]=b.dataset.ag.split('|');aksiAgenda(a,_agReg[+i]);});
+  root.querySelectorAll('[data-agdetail]').forEach(b=>b.onclick=()=>bukaJadwal(_agReg[+b.dataset.agdetail]));}
 async function aksiAgenda(a,e){
   if(!e)return;
   if(a==='akt-batal'||a==='akt-pulih'){
@@ -1434,8 +1454,9 @@ function bukaJadwal(e){
   pasangAksi($('#jadwalBody'));
   $('#jadwalModal').hidden=false;document.body.style.overflow='hidden';
 }
-(function(){const c=$('#jadwalClose');if(c)c.onclick=tutupModal;
-  const m=$('#jadwalModal');if(m)m.onclick=e=>{if(e.target===m)tutupModal();};})();
+function tutupJadwal(){const j=$('#jadwalModal');if(j)j.hidden=true;if(!$('#hariModal')||$('#hariModal').hidden)document.body.style.overflow='';}
+(function(){const c=$('#jadwalClose');if(c)c.onclick=tutupJadwal;
+  const m=$('#jadwalModal');if(m)m.onclick=e=>{if(e.target===m)tutupJadwal();};})();
 
 var showKelola=false,_expBoard={};
 function bukaHari(iso){
@@ -1768,14 +1789,15 @@ function renderBerkas(){
 
 function evAkt(a){const hariIni=today();
   const mg=a.ulang==='mingguan';
-  const mulaiIso=mg?setelah(a.tgl&&a.tgl>hariIni?a.tgl:hariIni,a.hari):a.tgl;
+  const days=mg?(a.hariList&&a.hariList.length?a.hariList:[a.hari]):[a.hari],BD=['SU','MO','TU','WE','TH','FR','SA'];
+  const mulaiIso=mg?days.map(h=>setelah(a.tgl&&a.tgl>hariIni?a.tgl:hariIni,h)).sort()[0]:a.tgl;
   const akhirIso=a.ulang==='rentang'?(a.tglAkhir||a.tgl):mulaiIso;
-  const rr=mg?'FREQ=WEEKLY'+(a.tglAkhir?';UNTIL='+a.tglAkhir.replace(/-/g,'')+'T235959':';COUNT=16'):'';
+  const rr=mg?'FREQ=WEEKLY;BYDAY='+days.map(h=>BD[h]).join(',')+(a.tglAkhir?';UNTIL='+a.tglAkhir.replace(/-/g,'')+'T235959':''):'';
   const ex=mg?(a.batal||[]).filter(d=>d>=mulaiIso):[];
   const o=a.seharian?{judul:a.judul,iso:mulaiIso,jam:'00:00',isoAkhir:besok(akhirIso),jamAkhir:'00:00',lokasi:a.lokasi,ket:'',rrule:rr}
     :{judul:a.judul,iso:mulaiIso,jam:a.mulai,isoAkhir:akhirIso,jamAkhir:a.selesai,lokasi:a.lokasi,ket:'',rrule:rr};
   o.exdate=ex;return o;}
-const rinciAkt=a=>(a.ulang==='mingguan'?'Setiap '+hari[a.hari]+(a.tgl?' · mulai '+fmtP(a.tgl):'')+(a.tglAkhir?' · sampai '+fmt(a.tglAkhir):' · tanpa batas akhir')
+const rinciAkt=a=>(a.ulang==='mingguan'?'Setiap '+(a.hariList&&a.hariList.length?a.hariList:[a.hari]).slice().sort((x,y)=>((x+6)%7)-((y+6)%7)).map(h=>hari[h]).join(', ')+(a.tgl?' · mulai '+fmtP(a.tgl):'')+(a.tglAkhir?' · sampai '+fmt(a.tglAkhir):' · tanpa batas akhir')
   :a.ulang==='rentang'?fmtP(a.tgl)+' – '+fmt(a.tglAkhir||a.tgl):fmt(a.tgl))
   +' · '+(a.seharian?'Sepanjang hari':a.mulai+'–'+a.selesai)+(a.lokasi?' · '+a.lokasi:'')
   +((a.batal||[]).length?' · batal: '+a.batal.slice().sort().map(fmtP).join(', '):'');
@@ -1786,8 +1808,12 @@ function aturFormAkt(){const u=$('#xUlang').value,sh=$('#xSeharian').checked,mg=
   $('#labelXTglAkhir').textContent=mg?'Berlaku sampai (opsional)':'Sampai tanggal';
   $('#hintXSampai').hidden=!mg;$('#wrapXBatal').hidden=u==='sekali';
   $('#wrapXMulai').hidden=sh;$('#wrapXSelesai').hidden=sh;}
+function buatHariBox(sel){const b=$('#xHariBox');if(!b)return;sel=sel&&sel.length?sel:[new Date().getDay()];
+  b.innerHTML=hari.map((h,i)=>`<label class="harichk ${sel.includes(i)?'on':''}"><input type="checkbox" value="${i}"${sel.includes(i)?' checked':''}>${h.slice(0,3)}</label>`).join('');
+  b.querySelectorAll('input').forEach(c=>c.onchange=()=>c.closest('.harichk').classList.toggle('on',c.checked));}
+const hariTercentang=()=>[...document.querySelectorAll('#xHariBox input:checked')].map(c=>+c.value);
 function isiFormAkt(id){const a=data.aktivitas.find(a=>a.id===id);edit.akt=id;const mg=a.ulang==='mingguan';
-  $('#xJudul').value=a.judul;$('#xUlang').value=a.ulang;$('#xHari').value=a.hari??2;
+  $('#xJudul').value=a.judul;$('#xUlang').value=a.ulang;buatHariBox(a.hariList&&a.hariList.length?a.hariList:[a.hari??2]);
   $('#xTgl').value=mg?(a.tgl||''):(a.tgl||today());$('#xTglAkhir').value=mg?(a.tglAkhir||''):(a.tglAkhir||a.tgl||today());
   $('#xMulai').value=a.mulai;$('#xSelesai').value=a.selesai;$('#xSeharian').checked=!!a.seharian;
   $('#xLokasi').value=a.lokasi||'';
@@ -1811,13 +1837,15 @@ $('#simpanAkt').onclick=async()=>{
   if(ulang==='rentang'&&(!tga||tga<tg))return toast('Tanggal akhir harus sama atau setelah tanggal mulai.');
   if(mg&&tg&&tga&&tga<tg)return toast('"Berlaku sampai" harus sama atau setelah "Mulai berlaku".');
   if(!seharian&&toMin(selesai)<=toMin(mulai))return toast('Jam selesai harus setelah jam mulai.');
-  const isi={dosen_id:dosenId,judul,ulang,hari:mg?+$('#xHari').value:null,
+  const hariL=mg?hariTercentang():[];
+  if(mg&&!hariL.length)return toast('Pilih minimal satu hari.');
+  const isi={dosen_id:dosenId,judul,ulang,hari:mg?hariL[0]:null,hari_list:mg?hariL:null,
     tanggal_mulai:mg?(tg||null):tg,
     tanggal_selesai:ulang==='sekali'?null:(tga||null),
     jam_mulai:seharian?'00:00':mulai,jam_selesai:seharian?'23:59':selesai,
     sepanjang_hari:seharian,lokasi:$('#xLokasi').value.trim()||null,
     warna:$('#xWarna').dataset.val||WARNA_AKT,batal_tanggal:ulang==='sekali'?[]:_xBatal.slice().sort()};
-  const r=await simpanTabel('aktivitas',isi,edit.akt,['warna','batal_tanggal']);
+  const r=await simpanTabel('aktivitas',isi,edit.akt,['warna','batal_tanggal','hari_list']);
   if(r.error)return gagal(r.error,'Gagal menyimpan.');
   const ubah=!!edit.akt;$('#toggleAkt').click();resetForm('akt');
   await muat();toast(ubah?'Aktivitas diperbarui':'Aktivitas tercatat');};
