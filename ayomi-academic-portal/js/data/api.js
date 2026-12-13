@@ -8,7 +8,7 @@ export const sb = window.supabase.createClient(KONFIG.url, KONFIG.kunci, { auth:
 export const S = {
   dosenId: null, dosen: { nama: 'Ayomi Sasmito', prodi: '' },
   kelas: [], slot: [], aktivitas: [], berkas: [], pengumuman: [], kosong: [], nilaiKelas: [],
-  profil: null, publikasi: [],
+  profil: null, publikasi: [], pos: [], hibah: [],
   // khusus dosen
   isDosen: false, bimbingan: [], keaktifan: [], roster: [], akses: [], nilai: [], permintaanKode: [],
   // mahasiswa yang masuk (NIM + kode)
@@ -67,10 +67,13 @@ const mapBerkas = x => ({ id: x.id, judul: x.judul, kelasId: x.kelas_id, jenis: 
 const mapPeng = x => ({ id: x.id, judul: x.judul, isi: x.isi, kelasId: x.kelas_id || '', tgl: x.tanggal, pin: !!x.disematkan,
   ganti: x.ganti_tanggal ? { tanggal: x.ganti_tanggal, mulai: jam5(x.ganti_mulai), selesai: jam5(x.ganti_selesai), ruang: x.ganti_ruang || '' } : null });
 
+export const mapPos = x => ({ id: x.id, judul: x.judul, kategori: x.kategori || '', ringkas: x.ringkas || '', isi: x.isi || '', rumus: x.rumus || '',
+  gambar: x.gambar || 'lorenz', param: x.param || {}, gambar_url: x.gambar_url || '', terbit: x.terbit !== false, depan: x.tampil_depan !== false,
+  urutan: x.urutan || 0, dibuat: x.dibuat, diubah: x.diubah });
 const aman = async (p, fallback = []) => { try { const r = await p; if (r.error) { return { data: fallback, error: r.error }; } return { data: r.data ?? fallback }; } catch (e) { return { data: fallback, error: e }; } };
 
 export async function muatPublik() {
-  const [d, k, s, a, b, p, nk, jk, pr, pb] = await Promise.all([
+  const [d, k, s, a, b, p, nk, jk, pr, pb, ps, hb] = await Promise.all([
     aman(sb.from('dosen').select('*').order('id').limit(1)),
     aman(sb.from('kelas').select('*, kelas_sesi(*)').order('kode')),
     aman(sb.from('slot_bimbingan').select('*')),
@@ -80,7 +83,9 @@ export async function muatPublik() {
     aman(sb.rpc('nilai_kelas')),
     aman(sb.rpc('jam_kosong', { p_hari_ke_depan: 21 })),
     aman(sb.from('profil_akademik').select('*').limit(1)),
-    aman(sb.from('publikasi').select('*').order('tahun', { ascending: false }).order('urutan'))
+    aman(sb.from('publikasi').select('*').order('tahun', { ascending: false }).order('urutan')),
+    aman(sb.from('pos_matematika').select('*').order('urutan').order('dibuat', { ascending: false })),
+    S.isDosen ? aman(sb.from('hibah').select('*').order('tahun', { ascending: false }).order('urutan')) : aman(sb.from('hibah_publik').select('*').order('tahun', { ascending: false }).order('urutan'))
   ]);
   if (d.error && k.error) { S.err = d.error; }
   if (d.data[0]) { S.dosenId = d.data[0].id; S.dosen = { nama: d.data[0].nama, prodi: d.data[0].prodi || '' }; }
@@ -94,21 +99,27 @@ export async function muatPublik() {
   S.kosong = jk.data.map(x => ({ iso: x.tanggal, jam: jam5(x.jam_mulai), akhir: jam5(x.jam_selesai), cara: x.cara, lokasi: x.lokasi || '' }));
   S.profil = pr.data[0] || null;
   S.publikasi = pb.data;
+  S.pos = ps.error ? null : ps.data.map(mapPos);
+  S.hibah = hb.data;
   S.migrasiV7 = !pr.error && !pb.error;
   S.loaded = true;
 }
 
 export async function muatDosen() {
   if (!S.isDosen) return;
-  const [b, k, r, ak, n, av, pk] = await Promise.all([
+  const [b, k, r, ak, n, av, pk, hb, ps] = await Promise.all([
     aman(sb.from('bimbingan').select('*').order('tanggal').order('jam_mulai')),
     aman(sb.from('keaktifan').select('*').order('created_at', { ascending: false })),
     aman(sb.from('mahasiswa').select('*').order('nim')),
-    aman(sb.from('akses_mahasiswa').select('*').order('nim')),
+    aman(sb.from('akses_mahasiswa').select('nim,nama,dibuat,didaftar').order('nim')),
     aman(sb.from('nilai_akhir').select('*').order('nim')),
     aman(sb.from('aktivitas').select('*')),
-    aman(sb.from('permintaan_kode').select('*').order('dibuat', { ascending: false }))
+    aman(sb.from('permintaan_kode').select('*').order('dibuat', { ascending: false })),
+    aman(sb.from('hibah').select('*').order('tahun', { ascending: false }).order('urutan')),
+    aman(sb.from('pos_matematika').select('*').order('urutan').order('dibuat', { ascending: false }))
   ]);
+  if (!hb.error) S.hibah = hb.data;
+  if (!ps.error) S.pos = ps.data.map(mapPos);
   if (!av.error) S.aktivitas = av.data.map(mapAkt);
   S.permintaanKode = pk.data;
   S.bimbingan = b.data.map(mapBimbingan);
@@ -129,34 +140,59 @@ export async function keluarDosen() { await sb.auth.signOut(); S.isDosen = false
 
 /* ---------- sesi mahasiswa (NIM + kode pribadi) ---------- */
 const KEY = 'ayomi.mhs';
+// Sesi mahasiswa: setelah masuk, yang disimpan di browser hanyalah token sesi acak (bukan kode pribadi).
+function simpanSesi(row, token, ingat) {
+  S.mhs = { nim: row.nim, nama: row.nama, kode: token, kelasIds: row.kelas_ids || [] };
+  const sesi = { nim: row.nim, token };
+  if (ingat) { store.sdel(KEY); store.set(KEY, sesi); } else { store.del(KEY); store.sset(KEY, sesi); }
+}
+/** status NIM sebelum masuk: {status: tidak_dikenal|baru|aktif|terkunci, sapaan} */
+export async function statusMhs(nim) {
+  const r = await sb.rpc('mhs_status', { p_nim: String(nim).trim() });
+  if (r.error) throw r.error; return (r.data || [])[0] || { status: 'tidak_dikenal' };
+}
 export async function masukMhs(nim, kode, ingat) {
-  const r = await sb.rpc('mhs_masuk', { p_nim: nim, p_kode: kode });
+  const r = await sb.rpc('mhs_masuk', { p_nim: String(nim).trim(), p_kode: String(kode).trim(), p_ingat: !!ingat });
   if (r.error) throw r.error;
   const row = (r.data || [])[0]; if (!row) return false;
-  S.mhs = { nim: row.nim, nama: row.nama, kode: String(kode).trim().toUpperCase(), kelasIds: row.kelas_ids || [] };
-  const sesi = { nim: S.mhs.nim, kode: S.mhs.kode };
-  if (ingat) store.set(KEY, sesi); else { store.del(KEY); store.sset(KEY, sesi); }
-  await muatMhs(); return true;
+  simpanSesi(row, row.token, ingat); await muatMhs(); return true;
+}
+/** masuk pertama: buat kode sendiri. Mengembalikan kode pemulihan (tampilkan sekali). */
+export async function daftarMhs(nim, kode, ingat) {
+  const r = await sb.rpc('mhs_daftar', { p_nim: String(nim).trim(), p_kode: String(kode).trim(), p_ingat: !!ingat });
+  if (r.error) throw r.error;
+  const d = (r.data || [])[0]; await masukDenganToken(String(nim).trim(), d.token, ingat); return d.pulih;
+}
+/** lupa kode: kode pemulihan + kode baru. Mengembalikan kode pemulihan baru. */
+export async function pulihkanKode(nim, pulih, baru) {
+  const r = await sb.rpc('mhs_pulihkan', { p_nim: String(nim).trim(), p_pulih: pulih, p_kode_baru: String(baru).trim() });
+  if (r.error) throw r.error;
+  const d = (r.data || [])[0]; await masukDenganToken(String(nim).trim(), d.token, false); return d.pulih;
+}
+async function masukDenganToken(nim, token, ingat) {
+  const r = await sb.rpc('mhs_masuk', { p_nim: nim, p_kode: token });
+  const row = (r.data || [])[0]; if (!row) throw new Error('Sesi tidak valid. Silakan masuk lagi.');
+  simpanSesi(row, token, ingat); await muatMhs();
 }
 export async function pulihkanMhs() {
-  const s = store.get(KEY) || store.sget(KEY); if (!s) return false;
-  try { const r = await sb.rpc('mhs_masuk', { p_nim: s.nim, p_kode: s.kode }); const row = (r.data || [])[0];
+  const ingat = !!store.get(KEY), s = store.get(KEY) || store.sget(KEY); if (!s) return false;
+  try { const r = await sb.rpc('mhs_masuk', { p_nim: s.nim, p_kode: s.token || s.kode, p_ingat: ingat }); const row = (r.data || [])[0];
     if (!row) { keluarMhs(); return false; }
-    S.mhs = { nim: row.nim, nama: row.nama, kode: s.kode, kelasIds: row.kelas_ids || [] }; await muatMhs(); return true;
+    simpanSesi(row, row.token || s.token || s.kode, ingat); await muatMhs(); return true;
   } catch { return false; }
 }
-export async function gantiKodeMhs(baru) {
-  const r = await sb.rpc('mhs_ganti_kode', { p_nim: S.mhs.nim, p_kode_lama: S.mhs.kode, p_kode_baru: baru });
+export async function gantiKodeMhs(lama, baru) {
+  const r = await sb.rpc('mhs_ganti_kode', { p_nim: S.mhs.nim, p_kode_lama: String(lama).trim(), p_kode_baru: String(baru).trim(), p_token: S.mhs.kode });
   if (r.error) throw r.error;
-  S.mhs.kode = String(baru).trim().toUpperCase();
-  const sesi = { nim: S.mhs.nim, kode: S.mhs.kode };
-  if (store.get(KEY)) store.set(KEY, sesi); else store.sset(KEY, sesi);
 }
 export async function mintaKodeBaru(nim, nama, kontak) {
   const r = await sb.rpc('minta_kode_baru', { p_nim: nim, p_nama: nama, p_kontak: kontak || null });
   if (r.error) throw r.error; return true;
 }
-export function keluarMhs() { S.mhs = null; S.mhsData = { nilai: [], keaktifan: [], bimbingan: [] }; store.del(KEY); store.sdel(KEY); }
+export function keluarMhs() {
+  if (S.mhs && S.mhs.kode && S.mhs.kode.length >= 40) sb.rpc('mhs_keluar', { p_nim: S.mhs.nim, p_token: S.mhs.kode }).then(() => {}, () => {});
+  S.mhs = null; S.mhsData = { nilai: [], keaktifan: [], bimbingan: [] }; store.del(KEY); store.sdel(KEY);
+}
 export const argMhs = () => ({ p_nim: S.mhs.nim, p_kode: S.mhs.kode });
 export async function muatMhs() {
   if (!S.mhs) return;

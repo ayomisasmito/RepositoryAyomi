@@ -5,12 +5,15 @@ import { notice } from './lib/ui.js';
 import { icon } from './lib/icons.js';
 
 import profil from './pages/publik/profil.js';
+import * as T from './pages/publik/tulisan.js';
 import * as M from './pages/mhs/index.js';
 import * as Dz from './pages/dosen/index.js';
 
 const ROUTES = [
   // [pola, peran, kunci nav, judul, modul]
   [/^$/, 'publik', '', 'Profil', profil],
+  [/^tulisan$/, 'publik', '', 'Tulisan', T.daftar],
+  [/^tulisan\/([\w-]+)$/, 'publik', '', 'Tulisan', T.baca],
   [/^mhs$/, 'mhs', '', 'Ringkasan', M.ringkasan],
   [/^mhs\/kursus$/, 'mhs', 'kursus', 'Mata kuliah', M.kursus],
   [/^mhs\/kursus\/([\w-]+)$/, 'mhs', 'kursus', 'Mata kuliah', M.kursusDetail],
@@ -31,6 +34,7 @@ const ROUTES = [
   [/^dosen\/nilai$/, 'dosen', 'nilai', 'Nilai', Dz.nilai],
   [/^dosen\/keaktifan$/, 'dosen', 'keaktifan', 'Keaktifan', Dz.keaktifan],
   [/^dosen\/laporan$/, 'dosen', 'laporan', 'Laporan', Dz.laporan],
+  [/^dosen\/tulisan$/, 'dosen', 'tulisan', 'Tulisan & galeri', Dz.tulisan],
   [/^dosen\/pengaturan$/, 'dosen', 'pengaturan', 'Pengaturan', Dz.pengaturan]
 ];
 

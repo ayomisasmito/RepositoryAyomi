@@ -1,5 +1,5 @@
 // Kerangka aplikasi: sidebar, topbar, tema, layar masuk dosen, kartu masuk mahasiswa
-import { S, masukDosen, masukMhs, keluarDosen, keluarMhs, gantiKodeMhs, mintaKodeBaru } from './data/api.js';
+import { S, masukDosen, masukMhs, keluarDosen, keluarMhs, gantiKodeMhs, mintaKodeBaru, statusMhs, daftarMhs, pulihkanKode } from './data/api.js';
 import { esc, inisial, store } from './lib/dom.js';
 import { icon } from './lib/icons.js';
 import { toast, gagal, openDialog, openForm, notice } from './lib/ui.js';
@@ -13,7 +13,7 @@ export const NAV = {
   dosen: [
     ['', 'Ringkasan', 'home'], ['bimbingan', 'Bimbingan', 'users'], ['kalender', 'Kalender & jadwal', 'calendar'],
     ['kursus', 'Mata kuliah', 'book'], ['pengumuman', 'Pengumuman', 'megaphone'], ['materi', 'Materi', 'folder'],
-    ['nilai', 'Nilai', 'award'], ['keaktifan', 'Keaktifan', 'trophy'], ['laporan', 'Laporan', 'chart'], ['pengaturan', 'Pengaturan', 'settings']
+    ['nilai', 'Nilai', 'award'], ['keaktifan', 'Keaktifan', 'trophy'], ['laporan', 'Laporan', 'chart'], ['tulisan', 'Tulisan & galeri', 'sigma'], ['pengaturan', 'Pengaturan', 'settings']
   ]
 };
 
@@ -34,7 +34,7 @@ export function shell(role, key, crumbs, ctx) {
   const pending = role === 'dosen' ? S.bimbingan.filter(b => b.status === 'menunggu').length : 0;
   const mintaKode = role === 'dosen' ? (S.permintaanKode || []).filter(x => x.status === 'menunggu').length : 0;
   const base = role === 'dosen' ? '#/dosen' : '#/mhs';
-  const nav = NAV[role].map(([k, l, ic]) => `<a href="${base}${k ? '/' + k : ''}"${k === key ? ' aria-current="page"' : ''}>${icon(ic)}<span>${l}</span>${k === 'bimbingan' && pending ? `<span class="badge-count" aria-label="${pending} menunggu">${pending}</span>` : ''}${k === 'pengaturan' && mintaKode ? `<span class="badge-count" aria-label="${mintaKode} permintaan kode">${mintaKode}</span>` : ''}</a>`).join('');
+  const nav = NAV[role].map(([k, l, ic]) => `<a href="${base}${k ? '/' + k : ''}"${k === key ? ' aria-current="page"' : ''}>${icon(ic)}<span>${l}</span>${k === 'bimbingan' && pending ? `<span class="badge-count" aria-label="${pending} menunggu">${pending}</span>` : ''}${k === 'pengaturan' && mintaKode ? `<span class="badge-count" aria-label="${mintaKode} permintaan reset akses">${mintaKode}</span>` : ''}</a>`).join('');
   const who = role === 'dosen'
     ? `<div class="who"><span class="avatar">${esc(inisial(S.dosen.nama))}</span><div class="who-text"><b>${esc(S.dosen.nama)}</b><span>Dosen</span></div></div>
        <a class="side-link" href="#/mhs">${icon('eye')}Lihat sebagai mahasiswa</a>
@@ -147,57 +147,121 @@ export function gateDosen(ctx) {
 }
 
 /* ---------- masuk mahasiswa ---------- */
-const formMhsHTML = (pre = '') => `
-  <div class="form-grid">
-    <div class="field" data-f="nim"><label for="${pre}nim">NIM</label><input id="${pre}nim" name="nim" inputmode="numeric" autocomplete="username" required><div class="err" hidden></div></div>
-    <div class="field" data-f="kode"><label for="${pre}kode">Kode pribadi</label><input id="${pre}kode" name="kode" autocomplete="current-password" style="text-transform:uppercase;letter-spacing:.12em" required><div class="err" hidden></div></div>
-  </div>
-  <label class="check mt-12"><input type="checkbox" name="ingat"> Ingat saya di perangkat ini</label>
-  <p class="small muted mt-8">Kode pribadi dibagikan dosen. Jangan berikan kodemu kepada teman. <button type="button" class="linkbtn" data-lupa>Lupa kode pribadi?</button></p>`;
-async function prosesMasuk(root, ctx, after) {
-  const nim = root.querySelector('[name=nim]').value.trim(), kode = root.querySelector('[name=kode]').value.trim(), ingat = root.querySelector('[name=ingat]').checked;
-  const e1 = root.querySelector('[data-f=nim] .err'), e2 = root.querySelector('[data-f=kode] .err'); e1.hidden = e2.hidden = true;
-  if (!nim) { e1.textContent = 'Isi NIM.'; e1.hidden = false; return false; }
-  if (!kode) { e2.textContent = 'Isi kode pribadi.'; e2.hidden = false; return false; }
-  try {
-    const ok = await masukMhs(nim, kode, ingat);
-    if (!ok) { e2.textContent = 'NIM atau kode pribadi tidak cocok.'; e2.hidden = false; return false; }
-    toast(`Halo, ${S.mhs.nama.split(' ')[0]}!`); after && after(); ctx.rerender(); return true;
-  } catch (x) { gagal(x, 'Gagal masuk.'); return false; }
+// Alur bertahap: NIM → (kode | buat kode baru | pulihkan) → simpan kode pemulihan.
+const KODE_OK = /^[A-Z0-9]{6,20}$/;
+const fld = (pre, name, label, { auto = 'off', kode = false, hint = '', value = '', mode = '' } = {}) =>
+  `<div class="field" data-f="${name}"><label for="${pre}${name}">${label}</label><input id="${pre}${name}" name="${name}" autocomplete="${auto}"${mode ? ` inputmode="${mode}"` : ''} value="${esc(value)}"${kode ? ' class="kode-in" autocapitalize="characters" spellcheck="false"' : ''}>${hint ? `<div class="hint">${hint}</div>` : ''}<div class="err" hidden></div></div>`;
+const salahDi = (root, name, teks) => { const e = root.querySelector(`[data-f=${name}] .err`); e.textContent = teks; e.hidden = false; root.querySelector(`[name=${name}]`).focus(); return false; };
+const bersihkan = root => root.querySelectorAll('.err').forEach(e => { e.hidden = true; });
+
+export function alurMasuk(wadah, ctx, { pre = 'm_', selesai } = {}) {
+  let nim = '', sapaan = '';
+  const tampil = (html, ikat) => { wadah.innerHTML = `<form novalidate>${html}</form>`; const f = wadah.querySelector('form'); ikat(f);
+    const i = f.querySelector('input:not([type=checkbox])'); if (i && wadah.closest('.dialog, [data-login-card]') && document.activeElement !== document.body) i.focus(); };
+  const kepala = () => `<div class="alur-nim"><span>${sapaan ? `Halo, <b>${esc(sapaan)}</b>` : 'NIM'} <span class="muted">${esc(nim)}</span></span><button type="button" class="linkbtn" data-ganti-nim>Bukan kamu?</button></div>`;
+  const ingatHTML = `<label class="check mt-12"><input type="checkbox" name="ingat"> Ingat saya di perangkat ini</label>`;
+  const tombol = (teks, ic = 'login') => `<div class="form-actions"><button class="btn" type="submit">${icon(ic)}${teks}</button></div>`;
+  const kirim = (f, fn) => { f.onsubmit = async e => { e.preventDefault(); bersihkan(f); const b = f.querySelector('button[type=submit]'); b.disabled = true; try { await fn(f); } finally { if (b.isConnected) b.disabled = false; } }; };
+  const ikatNim = f => { const g = f.querySelector('[data-ganti-nim]'); if (g) g.onclick = langkahNim; };
+  const selesaiMasuk = () => { toast(`Halo, ${S.mhs.nama.split(' ')[0]}!`); selesai ? selesai() : ctx.rerender(); };
+
+  function langkahNim() {
+    tampil(fld(pre, 'nim', 'NIM', { auto: 'username', mode: 'numeric', value: nim }) + tombol('Lanjut', 'arrowRight'), f => kirim(f, async f => {
+      const v = f.nim.value.trim(); if (!/^[0-9A-Za-z.-]{4,20}$/.test(v)) return salahDi(f, 'nim', 'Isi NIM-mu.');
+      let st; try { st = await statusMhs(v); } catch (x) { return gagal(x, 'Gagal memeriksa NIM.'); }
+      nim = v; sapaan = st.sapaan || '';
+      if (st.status === 'tidak_dikenal') { salahDi(f, 'nim', 'NIM ini belum ada di daftar kelas mana pun.');
+        f.querySelector('[data-f=nim] .err').insertAdjacentHTML('beforeend', ' <button type="button" class="linkbtn" data-minta>Minta akses ke dosen</button>');
+        f.querySelector('[data-minta]').onclick = () => dialogMintaReset(v, 'akses'); return; }
+      if (st.status === 'terkunci') return salahDi(f, 'nim', 'Terlalu banyak percobaan kode yang salah. Coba lagi 15 menit lagi.');
+      st.status === 'baru' ? langkahBuat() : langkahKode();
+    }));
+  }
+  function langkahKode() {
+    tampil(kepala() + fld(pre, 'kode', 'Kode pribadi', { auto: 'current-password', kode: true }) + ingatHTML +
+      `<p class="small mt-8"><button type="button" class="linkbtn" data-lupa>Lupa kode pribadi?</button></p>` + tombol('Masuk'), f => {
+      ikatNim(f); f.querySelector('[data-lupa]').onclick = langkahPulih;
+      kirim(f, async f => {
+        const k = f.kode.value.trim(); if (!k) return salahDi(f, 'kode', 'Isi kode pribadimu.');
+        try { if (!await masukMhs(nim, k, f.ingat.checked)) return salahDi(f, 'kode', 'Kode pribadi tidak cocok.'); }
+        catch (x) { return /Terlalu banyak/.test(x.message || '') ? salahDi(f, 'kode', x.message) : gagal(x, 'Gagal masuk.'); }
+        selesaiMasuk();
+      });
+    });
+  }
+  function langkahBuat() {
+    tampil(kepala() + `<p class="small muted mt-12">Ini pertama kalinya kamu masuk. Buat kode pribadi yang mudah kamu ingat tetapi sulit ditebak teman.</p>
+      <div class="form-grid mt-12">${fld(pre, 'kode', 'Buat kode pribadi', { auto: 'new-password', kode: true, hint: '6–20 huruf atau angka, tanpa spasi' })}${fld(pre, 'ulang', 'Ketik ulang', { auto: 'new-password', kode: true })}</div>` + ingatHTML + tombol('Buat kode dan masuk', 'key'), f => {
+      ikatNim(f);
+      kirim(f, async f => {
+        const k = f.kode.value.trim().toUpperCase();
+        if (!KODE_OK.test(k)) return salahDi(f, 'kode', 'Gunakan 6–20 huruf atau angka, tanpa spasi.');
+        if (k !== f.ulang.value.trim().toUpperCase()) return salahDi(f, 'ulang', 'Kedua kode belum sama.');
+        let pulih; try { pulih = await daftarMhs(nim, k, f.ingat.checked); } catch (x) { return gagal(x, 'Kode belum dibuat.'); }
+        langkahSimpan(pulih, 'Kode pribadimu sudah dibuat.');
+      });
+    });
+  }
+  function langkahPulih() {
+    tampil(kepala() + `<p class="small muted mt-12">Masukkan kode pemulihan yang kamu simpan saat pertama kali masuk, lalu buat kode pribadi baru.</p>
+      ${fld(pre, 'pulih', 'Kode pemulihan', { kode: true, hint: 'Contoh: K7QM-2XPA-9RTD' })}
+      <div class="form-grid">${fld(pre, 'kode', 'Kode pribadi baru', { auto: 'new-password', kode: true })}${fld(pre, 'ulang', 'Ketik ulang', { auto: 'new-password', kode: true })}</div>
+      <p class="small mt-8"><button type="button" class="linkbtn" data-hilang>Kode pemulihan juga hilang?</button></p>` + tombol('Atur ulang kode', 'refresh'), f => {
+      ikatNim(f); f.querySelector('[data-hilang]').onclick = () => dialogMintaReset(nim, 'reset');
+      kirim(f, async f => {
+        const q = f.pulih.value.replace(/[^A-Za-z0-9]/g, ''), k = f.kode.value.trim().toUpperCase();
+        if (q.length !== 12) return salahDi(f, 'pulih', 'Kode pemulihan terdiri dari 12 huruf atau angka.');
+        if (!KODE_OK.test(k)) return salahDi(f, 'kode', 'Gunakan 6–20 huruf atau angka, tanpa spasi.');
+        if (k !== f.ulang.value.trim().toUpperCase()) return salahDi(f, 'ulang', 'Kedua kode belum sama.');
+        let pulih; try { pulih = await pulihkanKode(nim, q, k); }
+        catch (x) { return /pemulihan salah|Terlalu banyak/.test(x.message || '') ? salahDi(f, 'pulih', x.message) : gagal(x, 'Kode belum diatur ulang.'); }
+        langkahSimpan(pulih, 'Kode pribadimu sudah diganti.');
+      });
+    });
+  }
+  function langkahSimpan(pulih, judul) {
+    tampil(`${notice(`<b>${judul}</b> Simpan kode pemulihan di bawah ini. Kode ini hanya ditampilkan sekali dan dipakai jika kamu lupa kode pribadi.`, 'ok')}
+      <div class="pulih-box mt-16"><code data-pulih>${esc(pulih)}</code>
+        <div class="hstack"><button type="button" class="btn ghost sm" data-salin>${icon('copy')}Salin</button><button type="button" class="btn ghost sm" data-unduh>${icon('download')}Unduh .txt</button></div></div>
+      <label class="check mt-16"><input type="checkbox" name="simpan"> Saya sudah menyimpan kode pemulihan</label>` + tombol('Lanjut', 'arrowRight'), f => {
+      const b = f.querySelector('button[type=submit]'); b.disabled = true; f.simpan.onchange = () => { b.disabled = !f.simpan.checked; };
+      f.querySelector('[data-salin]').onclick = async () => { try { await navigator.clipboard.writeText(pulih); toast('Kode pemulihan disalin.'); } catch { toast('Salin manual kode di atas.', 'info'); } };
+      f.querySelector('[data-unduh]').onclick = () => { const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([`Kode pemulihan portal Ayomi Academic\nNIM: ${nim}\nKode pemulihan: ${pulih}\n\nSimpan baik-baik. Dipakai jika lupa kode pribadi.\n`], { type: 'text/plain' }));
+        a.download = `kode-pemulihan-${nim}.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+      f.onsubmit = e => { e.preventDefault(); if (f.simpan.checked) selesaiMasuk(); };
+    });
+  }
+  langkahNim();
 }
 export function dialogMasukMhs(ctx) {
-  const d = openDialog({ title: 'Masuk mahasiswa', body: `<form novalidate>${formMhsHTML('d_')}<button hidden></button></form>`,
-    foot: `<button class="btn ghost" data-close>Batal</button><button class="btn" data-go>Masuk</button>` });
-  const go = async e => { e && e.preventDefault(); const b = d.el.querySelector('[data-go]'); b.disabled = true; const ok = await prosesMasuk(d.el, ctx, () => d.close()); if (!ok && b.isConnected) b.disabled = false; };
-  d.el.querySelector('form').onsubmit = go; d.el.querySelector('[data-go]').onclick = go;
-  d.el.querySelector('[data-lupa]').onclick = () => { const nim = d.el.querySelector('[name=nim]').value.trim(); d.close(); dialogLupaKode(nim); };
+  let masuk = false;
+  const d = openDialog({ title: 'Masuk mahasiswa', body: '<div data-alur></div>', onClose: () => { if (S.mhs && !masuk) ctx.rerender(); } });
+  alurMasuk(d.el.querySelector('[data-alur]'), ctx, { pre: 'd_', selesai: () => { masuk = true; d.close(); ctx.rerender(); } });
 }
-export function kartuMasukMhs(judul = 'Masuk untuk melihat data pribadimu', teks = 'Nilai, poin keaktifan, dan status bimbingan hanya bisa dibuka dengan NIM dan kode pribadi.') {
+export function kartuMasukMhs(judul = 'Masuk untuk melihat data pribadimu', teks = 'Masukkan NIM-mu. Saat pertama masuk, kamu membuat kode pribadi sendiri.') {
   return `<section class="panel" data-login-card><div class="panel-body" style="max-width:560px">
-    <h3>${esc(judul)}</h3><p class="muted mt-8">${esc(teks)}</p>
-    <form class="mt-16" novalidate>${formMhsHTML('c_')}<div class="form-actions"><button class="btn" type="submit">${icon('login')}Masuk</button></div></form></div></section>`;
+    <h3>${esc(judul)}</h3><p class="muted mt-8">${esc(teks)}</p><div class="mt-16" data-alur></div></div></section>`;
 }
 export function ikatKartuMasuk(root, ctx) {
-  root.querySelectorAll('[data-login-card] form').forEach(f => {
-    f.onsubmit = async e => { e.preventDefault(); const b = f.querySelector('button[type=submit]'); b.disabled = true; const ok = await prosesMasuk(f, ctx); if (!ok && b.isConnected) b.disabled = false; };
-    f.querySelector('[data-lupa]').onclick = () => dialogLupaKode(f.querySelector('[name=nim]').value.trim());
-  });
+  root.querySelectorAll('[data-login-card] [data-alur]').forEach((w, i) => alurMasuk(w, ctx, { pre: 'c' + (i || '') + '_' }));
 }
 
-/* ---------- lupa & ganti kode pribadi ---------- */
-export function dialogLupaKode(nim = '') {
+/* ---------- minta bantuan dosen & ganti kode ---------- */
+export function dialogMintaReset(nim = '', jenis = 'reset') {
   openForm({
-    title: 'Minta kode pribadi baru', submit: 'Kirim permintaan', drawer: false,
-    intro: 'Dosen akan membuat kode baru dan mengirimkannya ke kontak yang kamu tulis. Kode lama otomatis tidak berlaku.',
+    title: jenis === 'akses' ? 'Minta akses portal' : 'Minta reset kode', submit: 'Kirim permintaan', drawer: false,
+    intro: jenis === 'akses' ? 'NIM-mu belum ada di daftar kelas. Dosen akan memeriksa lalu mengizinkan NIM-mu, kemudian kamu bisa masuk dan membuat kode sendiri.'
+      : 'Dosen akan mereset aksesmu. Setelah itu, masuk dengan NIM dan buat kode pribadi baru.',
     fields: [{ name: 'nim', label: 'NIM', value: nim, required: true },
       { name: 'nama', label: 'Nama lengkap', required: true },
-      { name: 'kontak', label: 'Nomor WhatsApp atau email', full: true, required: true, placeholder: '08xxxxxxxxxx atau nama@student.pmbs.ac.id', hint: 'Dipakai dosen untuk mengirim kode baru. Tidak ditampilkan kepada siapa pun.' }],
-    validate: v => ({ nim: !/^\d{5,20}$/.test(v.nim || '') && 'Isi NIM dengan angka saja.', nama: (v.nama || '').length < 3 && 'Isi nama lengkap.',
+      { name: 'kontak', label: 'Nomor WhatsApp atau email', full: true, required: true, placeholder: '08xxxxxxxxxx atau nama@student.pmbs.ac.id', hint: 'Dipakai dosen untuk memberi kabar. Tidak ditampilkan kepada siapa pun.' }],
+    validate: v => ({ nim: !/^[0-9A-Za-z.-]{4,20}$/.test(v.nim || '') && 'Isi NIM yang valid.', nama: (v.nama || '').length < 3 && 'Isi nama lengkap.',
       kontak: !(v.kontak || '').trim() ? 'Isi nomor WhatsApp atau email.' : !/^(\+?\d[\d\s-]{7,18}|[^@\s]+@[^@\s]+\.[^@\s]+)$/.test(v.kontak.trim()) && 'Tulis nomor WhatsApp atau email yang valid.' }),
     onSubmit: async v => {
       try { await mintaKodeBaru(v.nim, v.nama, v.kontak.trim()); }
       catch (x) { gagal(x, 'Permintaan belum terkirim.'); return false; }
-      openDialog({ title: 'Permintaan terkirim', body: notice('Jika NIM-mu terdaftar, dosen akan mengirim kode baru ke kontakmu. Biasanya dalam 1–2 hari kerja. Kalau mendesak, sebutkan NIM-mu saat menghubungi dosen.', 'ok'),
+      openDialog({ title: 'Permintaan terkirim', body: notice('Dosen akan memeriksa permintaanmu dan mengabari lewat kontak yang kamu tulis, biasanya dalam 1–2 hari kerja.', 'ok'),
         foot: '<button class="btn" data-close>Mengerti</button>' });
     }
   });
@@ -206,13 +270,14 @@ function dialogGantiKode() {
   if (!S.mhs) return;
   openForm({
     title: 'Ganti kode pribadi', submit: 'Simpan kode baru', drawer: false,
-    intro: 'Pilih kode yang mudah kamu ingat tetapi sulit ditebak teman. 6–20 karakter huruf dan angka, tanpa spasi.',
-    fields: [{ name: 'baru', label: 'Kode baru', required: true, full: true, auto: 'new-password' }, { name: 'ulang', label: 'Ketik ulang kode baru', required: true, full: true, auto: 'new-password' }],
+    intro: 'Pilih kode yang mudah kamu ingat tetapi sulit ditebak teman. 6–20 karakter huruf dan angka, tanpa spasi. Perangkat lain yang masih masuk akan otomatis keluar.',
+    fields: [{ name: 'lama', label: 'Kode pribadi sekarang', required: true, full: true, auto: 'current-password' }, { name: 'baru', label: 'Kode baru', required: true, full: true, auto: 'new-password' }, { name: 'ulang', label: 'Ketik ulang kode baru', required: true, full: true, auto: 'new-password' }],
     validate: v => { const b = (v.baru || '').trim().toUpperCase(); return {
+      lama: !(v.lama || '').trim() && 'Isi kode pribadimu sekarang.',
       baru: !/^[A-Z0-9]{6,20}$/.test(b) && 'Gunakan 6–20 huruf atau angka, tanpa spasi.',
       ulang: b !== (v.ulang || '').trim().toUpperCase() && 'Kedua kode belum sama.' }; },
     onSubmit: async v => {
-      try { await gantiKodeMhs(v.baru.trim().toUpperCase()); }
+      try { await gantiKodeMhs(v.lama, v.baru.trim().toUpperCase()); }
       catch (x) { gagal(x, 'Kode belum berubah.'); return false; }
       toast('Kode pribadi diganti. Pakai kode baru saat masuk berikutnya.');
     }

@@ -40,17 +40,41 @@ tabel keaktifan dan nilai secara langsung (memang disengaja demi privasi).
 
 - **Dosen:** buka `…/RepositoryAyomi/#/dosen` (atau klik *Masuk dosen* di profil), isi kata sandi akun
   Supabase `ayomisasmito@gmail.com`. Lupa sandi: Supabase → Authentication → Users → titik tiga → Send password recovery.
-- **Mahasiswa:** buka `…/RepositoryAyomi/#/mhs`, klik *Masuk*, isi NIM + kode pribadi.
-  - Lupa kode: tautan *Lupa kode pribadi?* di form masuk → permintaan muncul di Pengaturan → Akses mahasiswa
-    (dan sebagai lencana di menu). Dosen menekan *Buat kode baru*, lalu kirim lewat WhatsApp/email dari dialognya.
-  - Setelah masuk, mahasiswa bisa memilih kode sendiri lewat *Ganti kode pribadi* di menu samping.
+- **Mahasiswa:** buka `…/RepositoryAyomi/#/mhs`, klik *Masuk*, isi NIM.
+  - Masuk pertama: mahasiswa membuat kode pribadi sendiri (6–20 huruf/angka) dan menerima **kode pemulihan**
+    (XXXX-XXXX-XXXX) yang hanya ditampilkan sekali. Bisa disalin atau diunduh sebagai .txt.
+  - Lupa kode: *Lupa kode pribadi?* → isi kode pemulihan + kode baru. Mahasiswa menerima kode pemulihan baru.
+  - Kode pemulihan juga hilang: mahasiswa mengirim permintaan. Dosen menekan *Reset akses* di
+    Pengaturan → Akses mahasiswa, lalu mahasiswa membuat kode baru dari awal.
+  - Yang boleh masuk: NIM yang ada di daftar kelas, nilai, keaktifan, atau bimbingan, ditambah NIM yang
+    diizinkan manual (*Izinkan NIM lain*, misalnya mahasiswa bimbingan TA).
+
+## Tulisan matematika & galeri
+
+- Dasbor → **Tulisan & galeri**: tulis, ubah, terbitkan/draf, atur urutan, pilih yang tampil di galeri depan (maks. 8).
+- Jenis gambar (dihitung di peramban): atraktor Lorenz, bifurkasi logistik, particle swarm, dinamika replikator,
+  grafik f(x), kontur f(x, y) + gradient descent, potret fase dx/dt & dy/dt, atau gambar unggahan/tautan.
+- Rumus ditulis seperti kalkulator (`x^2 + sin(2pi x)`) dan diurai tanpa `eval`. Rumus utama & isi memakai LaTeX
+  (`$...$`, `$$...$$`) yang ditampilkan dengan KaTeX dari cdn.jsdelivr.net.
+- Halaman publik: `#/tulisan` dan `#/tulisan/<id>`.
+
+## Publikasi, penelitian, pengabdian
+
+- Isian awal diambil dari SINTA (Scopus, Garuda, Google Scholar, Penelitian, Pengabdian) dan Crossref, Desember 2026.
+- Pengaturan → Publikasi: tambah manual, **Impor BibTeX** (Google Scholar → centang semua → Ekspor → BibTeX; judul yang
+  sudah ada dilewati), dan **Metrik sitasi**.
+- Pengaturan → Penelitian & pengabdian: nominal dana hanya tampil di profil bila dicentang per entri.
 
 ## Keamanan
 
 - Halaman hanya memakai kunci **anon**. Semua perubahan data dijaga Row Level Security di database,
   bukan oleh tombol yang disembunyikan.
-- Tabel privat (roster, keaktifan, kode akses, nilai, bimbingan) tidak bisa dibaca publik.
-  Mahasiswa membuka data miliknya lewat fungsi SQL yang memeriksa **NIM + kode pribadi**.
+- Tabel privat (roster, keaktifan, akses, nilai, bimbingan) tidak bisa dibaca publik.
+  Mahasiswa membuka data miliknya lewat fungsi SQL yang memeriksa **NIM + kode pribadi** atau token sesinya.
+- Kode pribadi dan kode pemulihan disimpan sebagai hash bcrypt (pgcrypto). Dosen pun hanya melihat
+  status "sudah/belum membuat kode". Kode lama buatan dosen otomatis di-hash saat migrasi dan tetap berlaku.
+- Setelah masuk, browser hanya menyimpan token sesi acak (12 jam, atau 30 hari bila "Ingat saya"), bukan kode.
+- 8 percobaan kode salah dalam 15 menit mengunci NIM itu sementara.
 - Papan keaktifan publik hanya menampilkan nama yang disingkat, tanpa NIM.
 - Mahasiswa hanya bisa memberi poin tetap (Bertanya 0,5, Menjawab 1) dan hanya menghapus catatan miliknya.
 - Unggah/ubah/hapus berkas di Storage hanya untuk dosen.

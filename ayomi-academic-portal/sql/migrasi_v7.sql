@@ -203,6 +203,87 @@ create policy kelola on public.akses_mahasiswa for all to authenticated
   using (public.is_dosen()) with check (public.is_dosen());
 revoke all on public.akses_mahasiswa from anon;
 
+-- 4b) Daftar mandiri: mahasiswa membuat kode sendiri saat masuk pertama ------
+--     Kode & kode pemulihan disimpan sebagai hash bcrypt (dosen pun tidak bisa
+--     membacanya). Sesi masuk memakai token acak, bukan kode.
+create extension if not exists pgcrypto;
+alter table public.akses_mahasiswa alter column kode drop not null;
+alter table public.akses_mahasiswa add column if not exists kode_hash  text;
+alter table public.akses_mahasiswa add column if not exists pulih_hash text;
+alter table public.akses_mahasiswa add column if not exists didaftar   timestamptz;
+-- kode teks biasa (buatan dosen / versi lama) otomatis diubah menjadi hash
+create or replace function public.akses_hash_kode() returns trigger
+language plpgsql set search_path = public, extensions as $$
+begin
+  if new.kode is not null and trim(new.kode) <> '' then
+    new.kode_hash := crypt(upper(trim(new.kode)), gen_salt('bf', 8));
+    new.didaftar  := coalesce(new.didaftar, now());
+  end if;
+  new.kode := null;
+  return new;
+end $$;
+drop trigger if exists akses_hash_kode on public.akses_mahasiswa;
+create trigger akses_hash_kode before insert or update of kode on public.akses_mahasiswa
+  for each row execute function public.akses_hash_kode();
+update public.akses_mahasiswa set kode = kode where kode is not null;
+
+create table if not exists public.sesi_mhs (
+  token_hash text primary key,
+  nim        text not null,
+  dibuat     timestamptz not null default now(),
+  kadaluarsa timestamptz not null);
+create index if not exists sesi_mhs_nim on public.sesi_mhs (nim);
+create table if not exists public.gagal_masuk (
+  nim   text not null,
+  waktu timestamptz not null default now());
+create index if not exists gagal_masuk_nim on public.gagal_masuk (nim, waktu);
+alter table public.sesi_mhs enable row level security;
+alter table public.gagal_masuk enable row level security;
+revoke all on public.sesi_mhs, public.gagal_masuk from anon, authenticated;
+
+-- NIM yang dikenal dosen: ada di roster, nilai, keaktifan, bimbingan, atau ditambahkan manual
+create or replace function public.mhs_dikenal(p_nim text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from akses_mahasiswa where nim = p_nim)
+      or exists (select 1 from mahasiswa where nim = p_nim)
+      or exists (select 1 from nilai_akhir where nim = p_nim)
+      or exists (select 1 from keaktifan where nim = p_nim)
+      or exists (select 1 from bimbingan where nim = p_nim);
+$$;
+create or replace function public.mhs_nama(p_nim text) returns text
+language sql stable security definer set search_path = public as $$
+  select coalesce(
+    (select nama from akses_mahasiswa where nim = p_nim),
+    (select nama from mahasiswa where nim = p_nim limit 1),
+    (select nama from nilai_akhir where nim = p_nim limit 1),
+    (select nama from keaktifan where nim = p_nim order by tanggal desc limit 1),
+    (select nama from bimbingan where nim = p_nim order by dibuat_pada desc limit 1),
+    'Mahasiswa ' || p_nim);
+$$;
+-- maksimal 8 percobaan salah per NIM dalam 15 menit
+create or replace function public.mhs_terkunci(p_nim text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select (select count(*) from gagal_masuk where nim = p_nim and waktu > now() - interval '15 minutes') >= 8;
+$$;
+create or replace function public.mhs_buat_sesi(p_nim text, p_ingat boolean) returns text
+language plpgsql security definer set search_path = public, extensions as $$
+declare t text := encode(gen_random_bytes(24), 'hex');
+begin
+  delete from sesi_mhs where kadaluarsa < now();
+  insert into sesi_mhs (token_hash, nim, kadaluarsa)
+  values (encode(digest(t, 'sha256'), 'hex'), p_nim,
+          now() + case when coalesce(p_ingat,false) then interval '30 days' else interval '12 hours' end);
+  return t;
+end $$;
+-- kode pemulihan: 12 karakter, ditampilkan sekali dalam bentuk XXXX-XXXX-XXXX
+create or replace function public.mhs_kode_pulih() returns text
+language plpgsql security definer set search_path = public, extensions as $$
+declare a text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; b bytea := gen_random_bytes(12); r text := ''; i int;
+begin
+  for i in 0..11 loop r := r || substr(a, (get_byte(b, i) % 32) + 1, 1); end loop;
+  return substr(r,1,4) || '-' || substr(r,5,4) || '-' || substr(r,9,4);
+end $$;
+
 -- 5) Profil akademik & publikasi (publik baca, dosen kelola) --------------
 create table if not exists public.profil_akademik (
   dosen_id    uuid primary key references public.dosen(id) on delete cascade,
@@ -244,6 +325,11 @@ create policy kelola    on public.publikasi for all to authenticated
 grant select on public.profil_akademik, public.publikasi to anon, authenticated;
 grant all on public.akses_mahasiswa, public.profil_akademik, public.publikasi,
              public.mahasiswa, public.keaktifan to authenticated;
+-- dosen hanya melihat kolom identitas, tidak melihat hash
+revoke select on public.akses_mahasiswa from authenticated;
+grant select (nim, nama, dibuat, didaftar) on public.akses_mahasiswa to authenticated;
+grant insert, update, delete on public.akses_mahasiswa to authenticated;
+
 
 -- isian awal profil (hanya bila belum ada; silakan ubah di Pengaturan > Profil)
 insert into public.profil_akademik (dosen_id, jabatan, institusi, tentang, pendidikan, pengajaran, minat_riset, kontak)
@@ -260,25 +346,123 @@ from public.dosen d order by d.id limit 1
 on conflict (dosen_id) do nothing;
 
 -- 6) Fungsi untuk mahasiswa (semua memeriksa NIM + kode pribadi) --------
+-- p_kode boleh berisi kode pribadi atau token sesi (48 karakter)
 create or replace function public.mhs_valid(p_nim text, p_kode text) returns boolean
-language sql stable security definer set search_path = public as $$
-  select exists (select 1 from akses_mahasiswa a
-                 where a.nim = trim(coalesce(p_nim,'')) and a.kode = upper(trim(coalesce(p_kode,''))));
-$$;
+language plpgsql volatile security definer set search_path = public, extensions as $$
+declare n text := trim(coalesce(p_nim,'')); k text := trim(coalesce(p_kode,'')); h text;
+begin
+  if n = '' or k = '' then return false; end if;
+  if length(k) >= 40 then
+    return exists (select 1 from sesi_mhs s where s.nim = n and s.kadaluarsa > now()
+                   and s.token_hash = encode(digest(k, 'sha256'), 'hex'));
+  end if;
+  if public.mhs_terkunci(n) then return false; end if;
+  select a.kode_hash into h from akses_mahasiswa a where a.nim = n;
+  if h is not null and h = crypt(upper(k), h) then return true; end if;
+  insert into gagal_masuk (nim) values (n);
+  return false;
+end $$;
+revoke execute on function public.mhs_valid(text,text) from public, anon, authenticated;
 
-create or replace function public.mhs_masuk(p_nim text, p_kode text)
-returns table (nim text, nama text, kelas_ids uuid[], ta boolean)
-language sql stable security definer set search_path = public as $$
-  select a.nim, a.nama,
+-- status NIM sebelum masuk: tidak_dikenal | baru (belum membuat kode) | aktif | terkunci
+create or replace function public.mhs_status(p_nim text)
+returns table (status text, sapaan text)
+language plpgsql stable security definer set search_path = public as $$
+declare n text := trim(coalesce(p_nim,'')); v text;
+begin
+  if n !~ '^[0-9A-Za-z.-]{4,20}$' or not public.mhs_dikenal(n) then
+    return query select 'tidak_dikenal'::text, null::text; return; end if;
+  v := split_part(public.mhs_nama(n), ' ', 1);
+  if exists (select 1 from akses_mahasiswa a where a.nim = n and a.kode_hash is not null) then
+    return query select (case when public.mhs_terkunci(n) then 'terkunci' else 'aktif' end)::text, v;
+  else
+    return query select 'baru'::text, v;
+  end if;
+end $$;
+
+-- masuk pertama: buat kode sendiri, terima kode pemulihan + token sesi
+create or replace function public.mhs_daftar(p_nim text, p_kode text, p_ingat boolean default false)
+returns table (token text, pulih text)
+language plpgsql security definer set search_path = public, extensions as $$
+declare n text := trim(coalesce(p_nim,'')); k text := upper(trim(coalesce(p_kode,''))); r text; c int;
+begin
+  if not public.mhs_dikenal(n) then raise exception 'NIM belum terdaftar di kelas mana pun. Hubungi dosen.'; end if;
+  if k !~ '^[A-Z0-9]{6,20}$' then raise exception 'Kode 6–20 huruf atau angka, tanpa spasi.'; end if;
+  r := public.mhs_kode_pulih();
+  insert into akses_mahasiswa (nim, nama) values (n, public.mhs_nama(n)) on conflict (nim) do nothing;
+  update akses_mahasiswa a set kode_hash = crypt(k, gen_salt('bf', 8)),
+         pulih_hash = crypt(replace(r,'-',''), gen_salt('bf', 8)), didaftar = now()
+   where a.nim = n and a.kode_hash is null;
+  get diagnostics c = row_count;
+  if c = 0 then raise exception 'NIM ini sudah punya kode. Gunakan "Lupa kode" bila tidak ingat.'; end if;
+  return query select public.mhs_buat_sesi(n, p_ingat), r;
+end $$;
+
+drop function if exists public.mhs_masuk(text, text);
+create or replace function public.mhs_masuk(p_nim text, p_kode text, p_ingat boolean default false)
+returns table (nim text, nama text, kelas_ids uuid[], ta boolean, token text)
+language plpgsql security definer set search_path = public as $$
+declare n text := trim(coalesce(p_nim,'')); t text := trim(coalesce(p_kode,''));
+begin
+  if length(t) < 40 and public.mhs_terkunci(n) then
+    raise exception 'Terlalu banyak percobaan. Coba lagi 15 menit lagi.'; end if;
+  if not public.mhs_valid(n, t) then return; end if;
+  if length(t) < 40 then t := public.mhs_buat_sesi(n, p_ingat); end if;
+  return query select a.nim, a.nama,
     coalesce((select array_agg(distinct x.kelas_id) from (
         select m.kelas_id from mahasiswa m where m.nim = a.nim
         union select k.kelas_id from keaktifan k where k.nim = a.nim
-        union select n.kelas_id from nilai_akhir n where n.nim = a.nim) x
+        union select v.kelas_id from nilai_akhir v where v.nim = a.nim) x
       where x.kelas_id is not null), '{}'::uuid[]),
-    false
-  from akses_mahasiswa a
-  where a.nim = trim(coalesce(p_nim,'')) and a.kode = upper(trim(coalesce(p_kode,'')));
+    false, t
+  from akses_mahasiswa a where a.nim = n;
+end $$;
+
+create or replace function public.mhs_keluar(p_nim text, p_token text) returns boolean
+language sql security definer set search_path = public, extensions as $$
+  delete from sesi_mhs where nim = trim(p_nim) and token_hash = encode(digest(trim(coalesce(p_token,'')), 'sha256'), 'hex');
+  select true;
 $$;
+
+-- lupa kode: pakai kode pemulihan, buat kode baru, terima kode pemulihan baru
+create or replace function public.mhs_pulihkan(p_nim text, p_pulih text, p_kode_baru text)
+returns table (token text, pulih text)
+language plpgsql security definer set search_path = public, extensions as $$
+declare n text := trim(coalesce(p_nim,'')); k text := upper(trim(coalesce(p_kode_baru,'')));
+        q text := upper(regexp_replace(coalesce(p_pulih,''), '[^A-Za-z0-9]', '', 'g')); h text; r text;
+begin
+  if public.mhs_terkunci(n) then raise exception 'Terlalu banyak percobaan. Coba lagi 15 menit lagi.'; end if;
+  if k !~ '^[A-Z0-9]{6,20}$' then raise exception 'Kode baru 6–20 huruf atau angka, tanpa spasi.'; end if;
+  select a.pulih_hash into h from akses_mahasiswa a where a.nim = n;
+  if h is null or h <> crypt(q, h) then
+    insert into gagal_masuk (nim) values (n);
+    raise exception 'Kode pemulihan salah.'; end if;
+  r := public.mhs_kode_pulih();
+  update akses_mahasiswa a set kode_hash = crypt(k, gen_salt('bf', 8)),
+         pulih_hash = crypt(replace(r,'-',''), gen_salt('bf', 8)), didaftar = now() where a.nim = n;
+  delete from sesi_mhs where sesi_mhs.nim = n;
+  delete from gagal_masuk where gagal_masuk.nim = n;
+  return query select public.mhs_buat_sesi(n, false), r;
+end $$;
+
+-- dosen: hapus kode seorang mahasiswa agar ia bisa membuat kode baru dari awal
+create or replace function public.reset_akses_mhs(p_nim text) returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_dosen() then raise exception 'Hanya dosen.'; end if;
+  update akses_mahasiswa set kode_hash = null, pulih_hash = null, didaftar = null where nim = trim(p_nim);
+  delete from sesi_mhs where nim = trim(p_nim);
+  delete from gagal_masuk where nim = trim(p_nim);
+  return true;
+end $$;
+revoke execute on function public.reset_akses_mhs(text) from public, anon;
+grant execute on function public.reset_akses_mhs(text) to authenticated;
+grant execute on function public.mhs_status(text) to anon, authenticated;
+grant execute on function public.mhs_daftar(text,text,boolean) to anon, authenticated;
+grant execute on function public.mhs_keluar(text,text) to anon, authenticated;
+grant execute on function public.mhs_pulihkan(text,text,text) to anon, authenticated;
+revoke execute on function public.mhs_buat_sesi(text,boolean), public.mhs_kode_pulih(),
+  public.mhs_dikenal(text), public.mhs_nama(text), public.mhs_terkunci(text) from public, anon, authenticated;
 
 -- nilai: hanya kelas yang nilainya sudah diterbitkan
 create or replace function public.mhs_nilai(p_nim text, p_kode text)
@@ -335,8 +519,8 @@ create or replace function public.mhs_catat_keaktifan(p_nim text, p_kode text, p
 returns uuid language plpgsql security definer set search_path = public as $$
 declare v_nama text; v_id uuid; v_poin numeric;
 begin
-  select a.nama into v_nama from akses_mahasiswa a
-   where a.nim = trim(p_nim) and a.kode = upper(trim(p_kode));
+  if public.mhs_valid(p_nim, p_kode) then
+    select a.nama into v_nama from akses_mahasiswa a where a.nim = trim(p_nim); end if;
   if v_nama is null then raise exception 'NIM atau kode akses salah.'; end if;
   v_poin := case p_jenis when 'Bertanya' then 0.5 when 'Menjawab' then 1 else null end;
   if v_poin is null then raise exception 'Jenis keaktifan tidak dikenal.'; end if;
@@ -382,8 +566,8 @@ returns table (id uuid, kode_akses text)
 language plpgsql security definer set search_path = public as $$
 declare v_nama text; v_dosen uuid;
 begin
-  select a.nama into v_nama from akses_mahasiswa a
-   where a.nim = trim(p_nim) and a.kode = upper(trim(p_kode));
+  if public.mhs_valid(p_nim, p_kode) then
+    select a.nama into v_nama from akses_mahasiswa a where a.nim = trim(p_nim); end if;
   if v_nama is null then raise exception 'NIM atau kode akses salah.'; end if;
   select d.id into v_dosen from dosen d order by d.id limit 1;
   if length(trim(coalesce(p_topik,''))) = 0 then raise exception 'Topik wajib diisi.'; end if;
@@ -427,8 +611,7 @@ drop function if exists public.mhs_progres_ta(text, text);
 drop function if exists public.mhs_kirim_bab(text, text, int, text, text);
 
 -- hak eksekusi
-grant execute on function public.mhs_valid(text,text)                 to anon, authenticated;
-grant execute on function public.mhs_masuk(text,text)                 to anon, authenticated;
+grant execute on function public.mhs_masuk(text,text,boolean)        to anon, authenticated;
 grant execute on function public.mhs_nilai(text,text)                 to anon, authenticated;
 grant execute on function public.nilai_kelas()                        to anon, authenticated;
 grant execute on function public.statistik_nilai(uuid)                to anon, authenticated;
@@ -567,17 +750,140 @@ begin
 end $$;
 grant execute on function public.minta_kode_baru(text,text,text) to anon, authenticated;
 
--- mahasiswa yang sudah masuk boleh mengganti kodenya sendiri
-create or replace function public.mhs_ganti_kode(p_nim text, p_kode_lama text, p_kode_baru text)
-returns boolean language plpgsql security definer set search_path = public as $$
+-- mahasiswa yang sudah masuk boleh mengganti kodenya sendiri (sesi lain ikut keluar)
+drop function if exists public.mhs_ganti_kode(text, text, text);
+create or replace function public.mhs_ganti_kode(p_nim text, p_kode_lama text, p_kode_baru text, p_token text default null)
+returns boolean language plpgsql security definer set search_path = public, extensions as $$
 declare v text := upper(trim(coalesce(p_kode_baru,'')));
 begin
-  if not public.mhs_valid(p_nim, p_kode_lama) then raise exception 'Kode lama salah.'; end if;
+  if length(trim(coalesce(p_kode_lama,''))) >= 40 or not public.mhs_valid(p_nim, p_kode_lama) then
+    raise exception 'Kode lama salah.'; end if;
   if v !~ '^[A-Z0-9]{6,20}$' then raise exception 'Kode baru 6–20 huruf atau angka, tanpa spasi.'; end if;
-  update akses_mahasiswa set kode = v, dibuat = now() where nim = trim(p_nim);
+  update akses_mahasiswa set kode_hash = crypt(v, gen_salt('bf', 8)), didaftar = now() where nim = trim(p_nim);
+  delete from sesi_mhs where nim = trim(p_nim)
+    and token_hash <> encode(digest(trim(coalesce(p_token,'')), 'sha256'), 'hex');
   return true;
 end $$;
-grant execute on function public.mhs_ganti_kode(text,text,text) to anon, authenticated;
+grant execute on function public.mhs_ganti_kode(text,text,text,text) to anon, authenticated;
+
+-- 12) Tulisan matematika, hibah, metrik, data dari SINTA/Crossref ----------
+--     Isian awal hanya ditambahkan bila belum ada (dicocokkan dari judul),
+--     jadi perubahan yang Anda buat di dasbor tidak pernah ditimpa.
+alter table public.publikasi add column if not exists indeks text;
+alter table public.publikasi add column if not exists sitasi int;
+alter table public.profil_akademik add column if not exists metrik jsonb;
+
+create table if not exists public.pos_matematika (
+  id           uuid primary key default gen_random_uuid(),
+  judul        text not null,
+  kategori     text,
+  ringkas      text,
+  isi          text,
+  rumus        text,
+  gambar       text not null default 'lorenz',
+  param        jsonb not null default '{}'::jsonb,
+  gambar_url   text,
+  terbit       boolean not null default true,
+  tampil_depan boolean not null default true,
+  urutan       int not null default 0,
+  dibuat       timestamptz not null default now(),
+  diubah       timestamptz not null default now());
+create table if not exists public.hibah (
+  id      uuid primary key default gen_random_uuid(),
+  jenis   text not null default 'Penelitian' check (jenis in ('Penelitian','Pengabdian')),
+  judul   text not null,
+  skema   text,
+  sumber  text,
+  ketua   text,
+  anggota text,
+  peran   text not null default 'Anggota' check (peran in ('Ketua','Anggota')),
+  tahun   int check (tahun between 1990 and 2100),
+  dana    bigint,
+  tampil_dana boolean not null default false,
+  urutan  int not null default 0,
+  dibuat  timestamptz not null default now());
+alter table public.pos_matematika enable row level security;
+alter table public.hibah enable row level security;
+drop policy if exists baca_umum on public.pos_matematika;
+drop policy if exists kelola    on public.pos_matematika;
+drop policy if exists baca_umum on public.hibah;
+drop policy if exists kelola    on public.hibah;
+create policy baca_umum on public.pos_matematika for select to anon, authenticated using (terbit);
+create policy kelola    on public.pos_matematika for all to authenticated using (public.is_dosen()) with check (public.is_dosen());
+create policy kelola    on public.hibah for all to authenticated using (public.is_dosen()) with check (public.is_dosen());
+grant select on public.pos_matematika, public.hibah to anon, authenticated;
+grant all on public.pos_matematika, public.hibah to authenticated;
+-- tabel hibah hanya untuk dosen; publik membaca lewat view (nominal dana hanya bila dicentang)
+revoke select on public.hibah from anon;
+create or replace view public.hibah_publik as
+  select id, jenis, judul, skema, sumber, ketua, anggota, peran, tahun, urutan,
+         case when tampil_dana then dana end as dana
+  from public.hibah;
+grant select on public.hibah_publik to anon, authenticated;
+
+-- empat tulisan awal (sama dengan galeri sebelumnya), hanya bila belum ada tulisan sama sekali
+insert into public.pos_matematika (judul, kategori, ringkas, isi, rumus, gambar, param, urutan)
+select * from (values
+ ('Atraktor Lorenz', 'Sistem chaos',
+  'Tiga persamaan sederhana, tetapi lintasannya tidak pernah berulang dan sangat peka terhadap kondisi awal.',
+  E'Edward Lorenz menurunkan sistem ini dari model konveksi atmosfer pada 1963. Untuk sigma = 10, rho = 28, dan beta = 8/3, lintasan berputar mengelilingi dua titik keseimbangan tak stabil tanpa pernah mengulang jalurnya.\n\nDua titik awal yang hampir sama akan berpisah secara eksponensial. Inilah yang membuat cuaca sulit diramalkan jauh ke depan.',
+  '\dot x = \sigma (y - x),\quad \dot y = x(\rho - z) - y,\quad \dot z = xy - \beta z', 'lorenz', '{"sigma":10,"rho":28,"beta":2.6667}'::jsonb, 1),
+ ('Peta logistik', 'Bifurkasi',
+  'Saat laju pertumbuhan r naik, populasi berubah dari stabil, berosilasi, lalu menjadi chaos.',
+  E'Peta logistik adalah model populasi diskrit paling sederhana. Untuk r < 3 populasi menuju satu nilai tetap. Di r = 3 muncul osilasi periode 2, lalu periode 4, 8, dan seterusnya, hingga chaos di sekitar r = 3,57.\n\nRasio jarak antartitik bifurkasi menuju konstanta Feigenbaum, sekitar 4,669.',
+  'x_{n+1} = r\,x_n\,(1 - x_n)', 'logistik', '{"rmin":2.6,"rmax":4}'::jsonb, 2),
+ ('Particle swarm pada fungsi Rastrigin', 'Optimisasi metaheuristik',
+  'Kawanan partikel saling berbagi posisi terbaik untuk menemukan minimum global di antara banyak minimum lokal.',
+  E'Fungsi Rastrigin punya ratusan minimum lokal, sehingga metode gradien mudah terjebak. Particle swarm optimization menggerakkan banyak kandidat sekaligus. Setiap partikel tertarik ke posisi terbaiknya sendiri dan posisi terbaik kawanan.\n\nGaris tipis pada gambar adalah jejak partikel. Lingkaran emas menandai solusi terbaik yang ditemukan.',
+  'f(x,y) = 20 + x^2 + y^2 - 10\left(\cos 2\pi x + \cos 2\pi y\right)', 'pso', '{"partikel":16,"iterasi":50,"seed":7}'::jsonb, 3),
+ ('Dinamika replikator', 'Teori permainan evolusioner',
+  'Tiga strategi saling mengalahkan seperti batu, gunting, kertas. Proporsinya berputar menuju keseimbangan Nash.',
+  E'Dinamika replikator menggambarkan bagaimana proporsi strategi dalam populasi berubah: strategi yang hasilnya di atas rata-rata akan bertambah.\n\nKarena hadiah menang (1,4) lebih besar daripada kerugian kalah (1), lintasan berputar ke dalam menuju keseimbangan Nash di tengah segitiga.',
+  '\dot x_i = x_i\left[(Ax)_i - x^{\top}Ax\right]', 'replikator', '{"menang":1.4,"kalah":1,"label":["Batu","Kertas","Gunting"]}'::jsonb, 4)
+) v(judul, kategori, ringkas, isi, rumus, gambar, param, urutan)
+where not exists (select 1 from public.pos_matematika);
+
+-- publikasi dari SINTA (Scopus, Garuda, Google Scholar) dan Crossref, Desember 2026
+insert into public.publikasi (judul, penulis, venue, tahun, jenis, doi, indeks, sitasi, urutan)
+select v.* from (values
+ ('Revisiting Attention Modules for Still-Image Human Action Recognition: A Multi-Seed Evaluation on Stanford-40', 'Rokhmat Febrianto, Ayomi Sasmito', 'International Journal of Engineering, Science and Information Technology 6(4), 200–211', 2026, 'Jurnal', '10.52088/ijesty.v6i4.1989', null, null, 0),
+ ('Fast Random Opposition-based Learning Coati Optimization Algorithm: An Application for Vehicle Routing Problem', 'Ayomi Sasmito, Richard Daniel, Obadiah T. Hermawan', 'International Journal of Intelligent Engineering and Systems 18(2), 190–203', 2025, 'Jurnal', '10.22266/ijies2025.0331.15', 'Scopus Q2', 1, 0),
+ ('A Scale-Free Interbank Connection Network for Banking Systemic Risk Modeling', 'Yeftanus Antonio, Moch. Fandi Ansori, Shan Shavera, Natasha Avrila, Ayomi Sasmito, Hoirun Nisa', '2025 International Conference on Computer and Applications (ICCA), 1–6', 2025, 'Konferensi', '10.1109/icca66035.2025.11431049', null, 1, 1),
+ ('Comparison of Genetic Algorithm (GA) and Particle Swarm Optimization (PSO) for Estimating the Susceptible-Exposed-Infected-Recovered (SEIR) Model Parameter Values', 'Aminatus Sa''adah, Ayomi Sasmito, Asysta Amalia Pasaribu', 'Journal of Information Systems Engineering and Business Intelligence 10(2), 290–301', 2024, 'Jurnal', '10.20473/jisebi.10.2.290-301', 'Scopus Q3, SINTA 2', 10, 0),
+ ('Modified Snow Avalanches Algorithm untuk Vehicle Routing Problem', 'Ayomi Sasmito, Jovanka Cathrynn, Michelle Tanaka, Maria Zefanya Sampe', 'Limits: Journal of Mathematics and Its Applications 21(3), 429–446', 2024, 'Jurnal', '10.12962/limits.v21i3.21862', 'SINTA 2', 1, 1),
+ ('Design and Development of a Hybrid Tricopter Fixed-Wing UAV for Precision Agriculture', 'Rokhmat Febrianto, Jessie Charydon Yeoh, I Gede Arinata Kusuma Putra, Ayomi Sasmito, Agung Alfiansyah', 'The Indonesian Journal of Computer Science 13(6)', 2024, 'Jurnal', '10.33022/ijcs.v13i6.4489', 'SINTA 5', 3, 2),
+ ('Adaptive Chaotic Rat Swarm Optimizer for the Quadratic Assignment Problem', 'Ayomi Sasmito', 'AIP Conference Proceedings 3231, 050002', 2024, 'Konferensi', '10.1063/5.0230596', 'Scopus', 1, 3),
+ ('Two Hybrid Variants of Chaotic Honey Badger and Group Teaching Optimization Algorithms in Uncapacitated Facility Location Problem', 'Ayomi Sasmito, Asri Bekti Pratiwi', 'AIP Conference Proceedings 2977, 060002', 2023, 'Konferensi', '10.1063/5.0181141', 'Scopus', 4, 0),
+ ('Time-Varying Model Predictive Control for Train Regulation and Passenger Flow in Metro Lines with Sinusoidal Disturbance', 'Ayomi Sasmito, dkk.', 'IAENG International Journal of Computer Science', 2022, 'Jurnal', null, 'Scopus Q3', 1, 0),
+ ('Chaotic Student Psychology based Optimization Algorithm for Bi-Objective Permutation Flowshop Scheduling Problem', 'Ayomi Sasmito, Asri Bekti Pratiwi', 'International Journal of Intelligent Engineering and Systems 14(3), 109–118', 2021, 'Jurnal', '10.22266/ijies2021.0630.10', 'Scopus Q2', 11, 0),
+ ('Stochastic Fractal Search Algorithm in Permutation Flowshop Scheduling Problem', 'Ayomi Sasmito, Asri Bekti Pratiwi', 'AIP Conference Proceedings 2329, 050003', 2021, 'Konferensi', '10.1063/5.0042196', 'Scopus', 4, 1),
+ ('Metaheuristic Algorithms for Solving Multiple-Trips Vehicle Routing Problem with Time Windows (MTVRPTW)', 'Asri Bekti Pratiwi, Ayomi Sasmito, Q. S. Istiqomah, M. R. Kurniawan, Herry Suprajitno', 'Journal of Physics: Conference Series 1306, 012021', 2019, 'Konferensi', '10.1088/1742-6596/1306/1/012021', 'Scopus', 2, 0)
+) v(judul, penulis, venue, tahun, jenis, doi, indeks, sitasi, urutan)
+where not exists (select 1 from public.publikasi p where lower(regexp_replace(p.judul,'[^a-zA-Z0-9]','','g')) = lower(regexp_replace(v.judul,'[^a-zA-Z0-9]','','g')));
+
+-- penelitian & pengabdian dari SINTA
+insert into public.hibah (jenis, judul, skema, sumber, ketua, anggota, peran, tahun, dana)
+select v.* from (values
+ ('Penelitian', 'Manajemen Risiko Banjir Berbasis Pembelajaran Mesin dari Penginderaan Jauh dan Pendekatan Aktuaria', 'Penelitian Dosen Pemula (PDP)', 'Penelitian Kompetitif Nasional (BIMA)', 'Yeftanus Antonio', 'Erica Grace Simanjuntak, Safriyana, Ayomi Sasmito', 'Anggota', 2026, 46860000::bigint),
+ ('Penelitian', 'Robust MPC-Based Stock Portfolio Optimization without Loan via Weighted Ensemble Return Prediction', 'Hibah Universitas Prasetiya Mulya (IG-UNI)', 'Internal', 'Ayomi Sasmito', 'Asysta Amalia Pasaribu, Yeftanus Antonio, Muhammad Nanda Setiawan', 'Ketua', 2026, 12000000),
+ ('Penelitian', 'Pengembangan Model Matematika Risiko Sistemik Sistem Perbankan dan Analisa Kebijakan Mikroprudensial', 'Hibah Universitas Prasetiya Mulya (IG-UNI)', 'Internal', 'Yeftanus Antonio', 'Moch. Fandi Ansori, Ayomi Sasmito, Hoirun Nisa', 'Anggota', 2025, 14950000),
+ ('Penelitian', 'Optimalisasi Kegiatan Usaha Food and Beverage pada UMKM di Kecamatan CIKAL (Ciledug, Karang Tengah, dan Larangan)', 'Hibah Internal PKM', 'Internal', 'Tania Adiarini', 'Ayomi Sasmito, Yeftanus Antonio, Salsabila Ramadita, Aussielia Amzulian', 'Anggota', 2024, 17000000),
+ ('Penelitian', 'Meningkatkan Precision Agriculture melalui Rancang Bangun UAV Hybrid Tricopter Fixed-Wing sebagai Sarana Efektivitas Pemetaan dan Manajemen Lahan Pertanian', 'Penelitian Dosen Pemula (PDP)', 'Penelitian Kompetitif Nasional (BIMA)', 'Rokhmat Febrianto', 'Agung Alfiansyah, Ayomi Sasmito', 'Anggota', 2024, 31650000),
+ ('Penelitian', 'Prediksi Emisi Karbon dalam Berbagai Sektor di Indonesia dan Analisa Kebijakan Masa Depan', 'Internal Grants STEM (IG-STEM)', 'Internal', 'Ayomi Sasmito', 'Mey Lista Tauryawati, Yeftanus Antonio', 'Ketua', 2023, 10000000),
+ ('Pengabdian', 'Pendampingan Strategi Bisnis Mosaik Kopi sebagai Kafe Inklusif Komunitas Sindrom Down', 'Hibah Internal', 'Internal', 'Yeftanus Antonio', 'Ayomi Sasmito, Angelica Natasha', 'Anggota', 2026, 15000000),
+ ('Pengabdian', 'Program Pendampingan Mitra UMKM Silvia Rahmi – Arkandhiya Cake', 'Community Development (Comdev)', 'Internal', 'Ayomi Sasmito', null, 'Ketua', 2024, 2800000),
+ ('Pengabdian', 'Program Pendampingan Mitra UMKM Zuliana Fatmawati – Zulie Bakpao', 'Community Development (Comdev)', 'Internal', 'Ayomi Sasmito', null, 'Ketua', 2024, 2800000),
+ ('Pengabdian', 'Program Pendampingan Mitra UMKM Restu Aulia Kresnanti – Bakso Malang Barokah', 'Community Development (Comdev)', 'Internal', 'Ayomi Sasmito', null, 'Ketua', 2024, 2800000),
+ ('Pengabdian', 'Pendidikan Pemanfaatan Ikan Lele sebagai Bahan Dasar Makanan, Penerapan Pemasaran Digital, dan Pengelolaan Keuangannya bagi Kelompok Budidaya Lele Berkah Desa Purwadana, Karawang', 'PKM Insidental', 'Internal', 'Ayomi Sasmito', null, 'Ketua', 2023, 20000000)
+) v(jenis, judul, skema, sumber, ketua, anggota, peran, tahun, dana)
+where not exists (select 1 from public.hibah h where lower(regexp_replace(h.judul,'[^a-zA-Z0-9]','','g')) = lower(regexp_replace(v.judul,'[^a-zA-Z0-9]','','g')));
+
+-- metrik & tautan profil (hanya mengisi yang masih kosong)
+update public.profil_akademik set metrik = '{"sinta_skor":274,"sinta_skor_3th":158,"scopus_dokumen":8,"scopus_sitasi":34,"scopus_h":4,"gs_dokumen":14,"gs_sitasi":54,"gs_h":5,"gs_i10":2,"per":"Desember 2026","sumber":"SINTA"}'::jsonb
+ where metrik is null;
+update public.profil_akademik set kontak = jsonb_build_object(
+   'scholar', 'https://scholar.google.com/citations?user=lTPkI9AAAAAJ&hl=id',
+   'sinta',   'https://sinta.kemdiktisaintek.go.id/authors/profile/6875521') || coalesce(kontak, '{}'::jsonb);
 
 notify pgrst, 'reload schema';
 

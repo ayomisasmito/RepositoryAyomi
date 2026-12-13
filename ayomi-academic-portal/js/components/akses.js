@@ -1,14 +1,9 @@
 // Kode akses pribadi mahasiswa & roster kelas
 import { S, sb, kelasById } from '../data/api.js';
 import { esc } from '../lib/dom.js';
-import { toast, gagal, openForm } from '../lib/ui.js';
+import { toast, gagal, openForm, confirmDialog } from '../lib/ui.js';
 import { unduhCSV } from '../lib/files.js';
 
-const ABJAD = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-export function kodeAcak(n = 6) {
-  const a = new Uint32Array(n); crypto.getRandomValues(a);
-  return [...a].map(x => ABJAD[x % ABJAD.length]).join('');
-}
 // NIM yang dikenal sistem dari mana pun (roster, keaktifan, nilai, bimbingan, TA)
 export function semuaNIM() {
   const m = new Map();
@@ -18,17 +13,25 @@ export function semuaNIM() {
   S.akses.forEach(r => add(r.nim, r.nama, 'Kode'));
   return [...m.values()].sort((a, b) => a.nim.localeCompare(b.nim));
 }
-export async function buatKode(daftar, ctx, { timpa = false } = {}) {
-  const ada = new Set(S.akses.map(a => a.nim));
-  const baris = daftar.filter(x => x.nim && (timpa || !ada.has(x.nim))).map(x => ({ nim: x.nim, nama: x.nama || x.nim, kode: kodeAcak() }));
-  if (!baris.length) { toast('Semua mahasiswa di daftar ini sudah punya kode.', 'info'); return 0; }
-  const r = await sb.from('akses_mahasiswa').upsert(baris, { onConflict: 'nim' }).select();
-  if (r.error) { gagal(r.error, 'Kode gagal dibuat.'); return 0; }
-  toast(`${baris.length} kode pribadi dibuat.`); await ctx.reload(); return baris.length;
+// Status akses: mahasiswa membuat kode sendiri saat masuk pertama. Dosen hanya melihat sudah/belum.
+export const sudahDaftar = nim => { const a = S.akses.find(x => x.nim === nim); return !!(a && a.didaftar); };
+export const aksesChip = nim => sudahDaftar(nim) ? '<span class="badge ok">Sudah membuat kode</span>' : '<span class="badge plain">Belum masuk</span>';
+export async function resetAkses(nim, ctx, { tanya = true } = {}) {
+  if (tanya && !await confirmDialog(`Reset akses ${nim}?`, { ok: 'Reset akses', detail: 'Kode pribadi dan kode pemulihannya dihapus, dan semua sesi masuknya berakhir. Mahasiswa lalu membuat kode baru dengan memasukkan NIM. Nilai, keaktifan, dan bimbingan tidak terhapus.' })) return false;
+  const r = await sb.rpc('reset_akses_mhs', { p_nim: nim });
+  if (r.error) { gagal(r.error, 'Reset gagal.'); return false; }
+  if (tanya) { toast('Akses direset. Mahasiswa bisa membuat kode baru.'); ctx.reload(); }
+  return true;
 }
-export function unduhKode(daftar, nama = 'kode-akses-mahasiswa') {
-  const kode = new Map(S.akses.map(a => [a.nim, a.kode]));
-  unduhCSV(['NIM', 'Nama', 'Kode pribadi', 'Alamat portal'], daftar.map(x => [x.nim, x.nama, kode.get(x.nim) || '', location.origin + location.pathname + '#/mhs']), nama);
+/** izinkan NIM di luar daftar kelas (mis. mahasiswa bimbingan TA) untuk membuat kode */
+export async function tambahNIM(daftar, ctx) {
+  const r = await sb.from('akses_mahasiswa').upsert(daftar.map(x => ({ nim: x.nim, nama: x.nama || x.nim })), { onConflict: 'nim', ignoreDuplicates: true }).select('nim');
+  if (r.error) { gagal(r.error, 'NIM gagal ditambahkan.'); return false; }
+  toast('NIM ditambahkan. Mahasiswa bisa masuk dan membuat kode sendiri.'); await ctx.reload(); return true;
+}
+export const alamatPortal = () => location.origin + location.pathname + '#/mhs';
+export function unduhStatus(daftar, nama = 'status-akses-mahasiswa') {
+  unduhCSV(['NIM', 'Nama', 'Status', 'Alamat portal'], daftar.map(x => [x.nim, x.nama, sudahDaftar(x.nim) ? 'Sudah membuat kode' : 'Belum masuk', alamatPortal()]), nama);
 }
 // baca teks tempel: "NIM<tab/koma/titik koma/spasi>Nama"
 export function uraiRoster(teks) {
@@ -47,8 +50,8 @@ export function formRoster(ctx, kelasId) {
   openForm({
     title: `Daftar mahasiswa ${k.kode}`, submit: 'Simpan daftar', wide: true,
     intro: 'Tempel dari Excel atau SIAKAD: satu mahasiswa per baris, NIM lalu nama. Mahasiswa yang sudah ada tidak digandakan.',
-    fields: [{ name: 'teks', label: 'Daftar mahasiswa', type: 'textarea', rows: 10, full: true, placeholder: '23102310004\tAngela Barbarra\n23102410033\tShanice Indira Vanessa' },
-      { name: 'kode', label: 'Langsung buatkan kode pribadi untuk yang belum punya', type: 'checkbox', value: true, full: true }],
+    fields: [{ name: 'teks', label: 'Daftar mahasiswa', type: 'textarea', rows: 10, full: true, placeholder: '23102310004\tAngela Barbarra\n23102410033\tShanice Indira Vanessa',
+      hint: 'Mahasiswa di daftar ini bisa langsung masuk portal dengan NIM dan membuat kode pribadinya sendiri.' }],
     onMount: d => { const t = d.el.querySelector('[name=teks]'), h = document.createElement('p'); h.className = 'small muted mt-8'; t.after(h);
       t.oninput = () => { const r = uraiRoster(t.value); h.textContent = r.rows.length ? `${r.rows.length} mahasiswa terbaca${r.dup.length ? `, ${r.dup.length} NIM ganda diabaikan` : ''}.` : ''; }; },
     validate: v => ({ teks: !uraiRoster(v.teks).rows.length && 'Tidak ada baris yang terbaca. Format: NIM lalu nama.' }),
@@ -57,8 +60,7 @@ export function formRoster(ctx, kelasId) {
       const baru = rows.filter(r => !ada.has(r.nim)).map(r => ({ kelas_id: kelasId, nim: r.nim, nama: r.nama }));
       if (baru.length) { const r = await sb.from('mahasiswa').insert(baru).select(); if (r.error) { gagal(r.error, 'Daftar gagal disimpan.'); return false; } }
       toast(`${baru.length} mahasiswa ditambahkan${rows.length - baru.length ? `, ${rows.length - baru.length} sudah ada` : ''}.`);
-      if (v.kode) await buatKode(rows, ctx); else await ctx.reload();
+      await ctx.reload();
     }
   });
 }
-export const kodeChip = nim => { const a = S.akses.find(x => x.nim === nim); return a ? `<code style="font:600 13px var(--f-stat);letter-spacing:.1em">${esc(a.kode)}</code>` : '<span class="badge warn">Belum ada</span>'; };

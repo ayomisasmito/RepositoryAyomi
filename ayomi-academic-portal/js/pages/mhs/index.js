@@ -38,7 +38,7 @@ export async function ringkasan(el, ctx) {
       ${panel('Pengumuman terbaru', pengumumanHTML(peng, 'mhs', { batas: 3 }), { flush: true, more: `<a class="more" href="${BASE}/pengumuman">Semua</a>` })}
       ${panel('Materi terbaru', materiHTML(mat, 'mhs'), { flush: true, more: `<a class="more" href="${BASE}/materi">Semua materi</a>` })}
     </div><div class="stack">
-      ${S.mhs ? '' : kartuMasukMhs('Masuk portal', 'Gunakan NIM dan kode pribadi dari dosen.')}
+      ${S.mhs ? '' : kartuMasukMhs('Masuk portal', 'Masukkan NIM-mu. Saat pertama masuk, kamu membuat kode pribadi sendiri.')}
       ${panel('Tenggat tugas', tugas.length ? `<div class="list">${tugas.slice(0, 5).map(b => `<div class="row"><span class="bar" style="background:${warnaKelas(kelasById(b.kelasId))}"></span><div class="main-col"><div class="title">${esc(b.judul)}</div><div class="sub"><span>${esc(kelasById(b.kelasId)?.kode || '')}</span>${tenggatBadge(b.tenggat)}</div></div></div>`).join('')}</div>` : empty({ ic: 'clipboard', title: 'Tidak ada tenggat terdekat' }), { flush: true })}
       ${S.mhs ? panel('Bimbingan saya', aktifB.length ? `<div class="list">${aktifB.slice(0, 3).map(b => `<div class="row"><div class="datebox"><b>${new Date(b.tgl + 'T00:00').getDate()}</b><span>${fmtP(b.tgl).split(' ')[1]}</span></div><div class="main-col"><div class="title">${esc(b.topik)}</div><div class="sub"><span>${jamID(b.jam)}</span><span>${esc(b.cara)}</span></div></div>${badge(b.status)}</div>`).join('')}</div>`
         : empty({ ic: 'users', title: 'Belum ada bimbingan terjadwal', action: `<a class="btn ghost sm" href="${BASE}/bimbingan?ajukan">Ajukan bimbingan</a>` }), { flush: true, more: `<a class="more" href="${BASE}/bimbingan">Kelola</a>` }) : ''}
@@ -169,7 +169,7 @@ export async function tugas(el, ctx) {
 /* ---------- Nilai ---------- */
 export async function nilai(el, ctx) {
   el.innerHTML = pageHead('Nilai', 'Nilai akhir yang sudah diterbitkan dosen, beserta statistik kelas tanpa identitas.');
-  if (!S.mhs) { el.insertAdjacentHTML('beforeend', kartuMasukMhs('Masuk untuk melihat nilaimu', 'Nilai hanya bisa dibuka oleh pemiliknya dengan NIM dan kode pribadi.')); ikatKartuMasuk(el, ctx); return; }
+  if (!S.mhs) { el.insertAdjacentHTML('beforeend', kartuMasukMhs('Masuk untuk melihat nilaimu', 'Nilai hanya bisa dibuka pemiliknya. Masukkan NIM, lalu kode pribadimu.')); ikatKartuMasuk(el, ctx); return; }
   const rows = S.mhsData.nilai;
   if (!rows.length) { el.insertAdjacentHTML('beforeend', `<section class="panel">${empty({ ic: 'award', title: 'Belum ada nilai yang diterbitkan', text: 'Nilai akan tampil di sini setelah dosen menerbitkannya.' })}</section>`); return; }
   el.insertAdjacentHTML('beforeend', `<div class="stack" data-cards>${rows.map(r => `<section class="panel" data-k="${r.kelas_id}">${skeleton(2)}</section>`).join('')}</div>`);
@@ -192,7 +192,7 @@ export async function bimbingan(el, ctx) {
   const qs = new URLSearchParams(location.hash.split('?')[1] || '');
   el.innerHTML = pageHead('Bimbingan', 'Ajukan bimbingan, pantau statusnya, dan baca catatan hasil setiap sesi.', S.mhs ? `<button class="btn" data-ajukan>${icon('plus')}Ajukan bimbingan</button>` : '');
   if (!S.mhs) {
-    el.insertAdjacentHTML('beforeend', `<div class="grid main-side">${kartuMasukMhs('Masuk untuk mengajukan bimbingan', 'Pengajuan memakai identitasmu, jadi dosen tahu siapa yang mengajukan. Kode pribadi dibagikan dosen.')}
+    el.insertAdjacentHTML('beforeend', `<div class="grid main-side">${kartuMasukMhs('Masuk untuk mengajukan bimbingan', 'Pengajuan memakai identitasmu, jadi dosen tahu siapa yang mengajukan.')}
       ${panel('Jam bimbingan kosong', jamKosongHTML(), {})}</div>`); ikatKartuMasuk(el, ctx); return;
   }
   const bm = S.mhsData.bimbingan.slice().sort((a, b) => (b.tgl + b.jam).localeCompare(a.tgl + a.jam)), T = today();
