@@ -128,6 +128,7 @@ export function formAktivitas(ctx, a = null) {
       ${fieldHTML({ name: 'mulai', label: 'Mulai', type: 'time', value: v.mulai })}${fieldHTML({ name: 'selesai', label: 'Selesai', type: 'time', value: v.selesai })}
       ${fieldHTML({ name: 'seharian', label: 'Sepanjang hari', type: 'checkbox', value: v.seharian, full: true })}
       ${fieldHTML({ name: 'lokasi', label: 'Tempat', value: v.lokasi, full: true, optional: true })}
+      ${fieldHTML({ name: 'privat', label: 'Sembunyikan nama dan tempat dari mahasiswa', type: 'checkbox', value: v.privat, full: true, hint: "Mahasiswa tetap melihat jamnya sebagai 'Dosen tidak tersedia' agar tidak mengajukan bimbingan pada jam itu." })}
       <div class="field full" data-f="batalbox"><span class="label">Tanggal yang dibatalkan</span><div class="chipset" data-batal></div>
         <div class="hstack mt-8"><input type="date" class="input" data-batal-tgl style="max-width:200px"><button type="button" class="btn ghost sm" data-batal-add>Tambah tanggal</button></div></div>
     </div>`,
@@ -153,8 +154,8 @@ export function formAktivitas(ctx, a = null) {
       const isi = { dosen_id: S.dosenId, judul: o.judul, ulang: o.ulang, hari: mg ? o.hariList[0] : null, hari_list: mg ? o.hariList : null,
         tanggal_mulai: o.tgl || null, tanggal_selesai: o.ulang === 'sekali' ? null : (o.tglAkhir || null),
         jam_mulai: o.seharian ? '00:00' : o.mulai, jam_selesai: o.seharian ? '23:59' : o.selesai, sepanjang_hari: o.seharian,
-        lokasi: o.lokasi || null, warna: o.warna || WARNA_AKT, batal_tanggal: o.ulang === 'sekali' ? [] : batal.sort() };
-      const r = await simpanTabel('aktivitas', isi, a ? a.id : null, ['warna', 'batal_tanggal', 'hari_list']);
+        lokasi: o.lokasi || null, warna: o.warna || WARNA_AKT, batal_tanggal: o.ulang === 'sekali' ? [] : batal.sort(), privat: !!o.privat };
+      const r = await simpanTabel('aktivitas', isi, a ? a.id : null, ['warna', 'batal_tanggal', 'hari_list', 'privat']);
       if (r.error) { gagal(r.error, 'Aktivitas gagal disimpan.'); return false; } toast(a ? 'Aktivitas diperbarui.' : 'Aktivitas tercatat.'); ctx.reload();
     }
   });

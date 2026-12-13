@@ -3,17 +3,18 @@ import { S, sb } from '../../data/api.js';
 import { KONFIG } from '../../config.js';
 import { esc, safeUrl } from '../../lib/dom.js';
 import { icon } from '../../lib/icons.js';
-import { today } from '../../lib/format.js';
-import { empty, panel, toast, gagal, openForm, confirmDialog, notice, fieldHTML } from '../../lib/ui.js';
+import { today, fmtWaktu } from '../../lib/format.js';
+import { empty, panel, toast, gagal, openForm, openDialog, confirmDialog, notice, fieldHTML } from '../../lib/ui.js';
 import { pageHead, gantiTema, temaGelap } from '../../shell.js';
-import { semuaNIM, buatKode, unduhKode, kodeAcak } from '../../components/akses.js';
+import { semuaNIM, sudahDaftar, aksesChip, resetAkses, tambahNIM, unduhStatus, alamatPortal } from '../../components/akses.js';
 
 let tab = 'profil', cari = '';
 export async function pengaturan(el, ctx) {
-  el.innerHTML = pageHead('Pengaturan', 'Profil akademik publik, publikasi, kode akses mahasiswa, dan keamanan.') +
-    `<div class="tabs" role="tablist">${[['profil', 'Profil akademik'], ['publikasi', 'Publikasi', S.publikasi.length], ['akses', 'Akses mahasiswa', S.akses.length], ['keamanan', 'Tampilan & keamanan']].map(([k, l, n]) => `<button role="tab" data-t="${k}" aria-selected="${tab === k}">${l}${n != null ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div><div data-isi></div>`;
+  const qs = new URLSearchParams(location.hash.split('?')[1] || ''); if (qs.get('tab')) { tab = qs.get('tab'); history.replaceState(null, '', '#/dosen/pengaturan'); }
+  el.innerHTML = pageHead('Pengaturan', 'Profil akademik publik, publikasi, penelitian, akses mahasiswa, dan keamanan.') +
+    `<div class="tabs" role="tablist">${[['profil', 'Profil akademik'], ['publikasi', 'Publikasi', S.publikasi.length], ['hibah', 'Penelitian & pengabdian', (S.hibah || []).length], ['akses', 'Akses mahasiswa', (S.permintaanKode || []).filter(x => x.status === 'menunggu').length || S.akses.length], ['keamanan', 'Tampilan & keamanan']].map(([k, l, n]) => `<button role="tab" data-t="${k}" aria-selected="${tab === k}">${l}${n != null ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div><div data-isi></div>`;
   const isi = el.querySelector('[data-isi]');
-  const show = () => { el.querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.t === tab))); ({ profil, publikasi, akses, keamanan })[tab](isi, ctx); };
+  const show = () => { el.querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.t === tab))); ({ profil, publikasi, hibah, akses, keamanan })[tab](isi, ctx); };
   el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { tab = b.dataset.t; show(); });
   show();
 }
@@ -62,51 +63,169 @@ function formPub(ctx, p = null) {
     fields: [{ name: 'judul', label: 'Judul', value: p ? p.judul : '', required: true, full: true }, { name: 'penulis', label: 'Penulis', value: p ? p.penulis : '', required: true, full: true, placeholder: 'A. Sasmito, B. Contoh' },
       { name: 'venue', label: 'Jurnal atau konferensi', value: p ? p.venue || '' : '', full: true, optional: true }, { name: 'tahun', label: 'Tahun', type: 'number', value: p ? p.tahun || '' : new Date().getFullYear(), min: 1950, max: 2100 },
       { name: 'jenis', label: 'Jenis', type: 'select', value: p ? p.jenis : 'Jurnal', options: [['Jurnal', 'Jurnal'], ['Konferensi', 'Konferensi'], ['Buku', 'Buku'], ['Bab buku', 'Bab buku'], ['Lainnya', 'Lainnya']] },
+      { name: 'indeks', label: 'Indeks', value: p ? p.indeks || '' : '', optional: true, placeholder: 'Scopus Q2, SINTA 2' }, { name: 'sitasi', label: 'Jumlah sitasi', type: 'number', value: p ? p.sitasi ?? '' : '', optional: true, min: 0 },
       { name: 'doi', label: 'DOI', value: p ? p.doi || '' : '', optional: true, placeholder: '10.xxxx/xxxxx' }, { name: 'tautan', label: 'Tautan publikasi', type: 'url', value: p ? p.tautan || '' : '', optional: true },
       { name: 'abstrak', label: 'Abstrak', type: 'textarea', rows: 5, value: p ? p.abstrak || '' : '', full: true, optional: true }, { name: 'urutan', label: 'Urutan dalam tahun yang sama', type: 'number', value: p ? p.urutan : 0, optional: true }],
     validate: v => ({ judul: !v.judul && 'Isi judul.', penulis: !v.penulis && 'Isi penulis.', tahun: v.tahun && (+v.tahun < 1950 || +v.tahun > 2100) && 'Tahun tidak wajar.', tautan: v.tautan && !/^https?:\/\//i.test(v.tautan) && 'Tautan harus diawali https://', doi: v.doi && !/^(https?:\/\/(dx\.)?doi\.org\/)?10\.\d{4,}\/\S+$/i.test(v.doi) && 'Format DOI: 10.xxxx/…' }),
-    onSubmit: async v => { const isi = { judul: v.judul, penulis: v.penulis, venue: v.venue || null, tahun: v.tahun ? +v.tahun : null, jenis: v.jenis, doi: v.doi || null, tautan: v.tautan || null, abstrak: v.abstrak || null, urutan: +v.urutan || 0 };
+    onSubmit: async v => { const isi = { judul: v.judul, penulis: v.penulis, venue: v.venue || null, tahun: v.tahun ? +v.tahun : null, jenis: v.jenis, doi: v.doi || null, tautan: v.tautan || null, abstrak: v.abstrak || null, urutan: +v.urutan || 0, indeks: v.indeks || null, sitasi: v.sitasi === '' ? null : +v.sitasi };
       const r = p ? await sb.from('publikasi').update(isi).eq('id', p.id).select() : await sb.from('publikasi').insert(isi).select();
       if (r.error) { gagal(r.error, 'Publikasi gagal disimpan.'); return false; } toast('Publikasi disimpan.'); ctx.reload(); } });
 }
 function publikasi(isi, ctx) {
   const l = S.publikasi.slice().sort((a, b) => (b.tahun || 0) - (a.tahun || 0) || a.urutan - b.urutan);
-  isi.innerHTML = `<div class="toolbar"><button class="btn" data-add>${icon('plus')}Tambah publikasi</button></div><section class="panel">${l.length ? `<div class="list">${l.map(p => `<div class="row"><div class="datebox"><b style="font-size:15px">${esc(p.tahun || '—')}</b><span>${esc(p.jenis)}</span></div><div class="main-col"><div class="title">${esc(p.judul)}</div><div class="sub"><span>${esc(p.penulis)}</span>${p.venue ? `<span><i>${esc(p.venue)}</i></span>` : ''}${p.doi ? `<span>DOI ${esc(p.doi)}</span>` : ''}</div></div>
+  isi.innerHTML = `<div class="toolbar"><button class="btn" data-add>${icon('plus')}Tambah publikasi</button><button class="btn ghost" data-bib>${icon('upload')}Impor BibTeX</button><button class="btn ghost" data-metrik>${icon('chart')}Metrik sitasi</button>
+    ${['scholar', 'sinta'].filter(k => S.profil && S.profil.kontak && safeUrl(S.profil.kontak[k])).map(k => `<a class="btn subtle" href="${esc(safeUrl(S.profil.kontak[k]))}" target="_blank" rel="noopener">${icon('external')}${k === 'scholar' ? 'Google Scholar' : 'SINTA'}</a>`).join('')}</div><section class="panel">${l.length ? `<div class="list">${l.map(p => `<div class="row"><div class="datebox"><b style="font-size:15px">${esc(p.tahun || '—')}</b><span>${esc(p.jenis)}</span></div><div class="main-col"><div class="title">${esc(p.judul)}</div><div class="sub"><span>${esc(p.penulis)}</span>${p.venue ? `<span><i>${esc(p.venue)}</i></span>` : ''}${p.doi ? `<span>DOI ${esc(p.doi)}</span>` : ''}${p.indeks ? `<span class="tag gold">${esc(p.indeks)}</span>` : ''}${p.sitasi ? `<span>${p.sitasi} sitasi</span>` : ''}</div></div>
     <div class="side"><button class="iconbtn" data-e="${p.id}" aria-label="Ubah">${icon('edit')}</button><button class="iconbtn" data-d="${p.id}" aria-label="Hapus">${icon('trash')}</button></div></div>`).join('')}</div>`
     : empty({ ic: 'book', title: 'Belum ada publikasi', text: 'Profil publik menampilkan "daftar publikasi sedang disusun" sampai Anda menambahkannya.' })}</section>`;
   isi.querySelector('[data-add]').onclick = () => formPub(ctx);
+  isi.querySelector('[data-bib]').onclick = () => imporBib(ctx);
+  isi.querySelector('[data-metrik]').onclick = () => formMetrik(ctx);
   isi.querySelectorAll('[data-e]').forEach(b => b.onclick = () => formPub(ctx, S.publikasi.find(p => p.id === b.dataset.e)));
   isi.querySelectorAll('[data-d]').forEach(b => b.onclick = async () => { if (!await confirmDialog('Hapus publikasi ini dari profil?', { ok: 'Hapus', danger: true })) return;
     const r = await sb.from('publikasi').delete().eq('id', b.dataset.d).select(); if (r.error) return gagal(r.error, 'Gagal menghapus.'); toast('Publikasi dihapus.'); ctx.reload(); });
 }
 
+/* ---------- impor BibTeX (Google Scholar → Ekspor → BibTeX) ---------- */
+const normJudul = t => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+export function uraiBib(teks) {
+  const out = []; const s = String(teks || ''); let i = 0;
+  while ((i = s.indexOf('@', i)) >= 0) {
+    const m = s.slice(i).match(/^@(\w+)\s*\{\s*([^,]*),/); if (!m) { i++; continue; }
+    let j = i + m[0].length, dalam = 1; const awal = j;
+    while (j < s.length && dalam > 0) { if (s[j] === '{') dalam++; else if (s[j] === '}') dalam--; j++; }
+    const badan = s.slice(awal, j - 1), f = {}; let k = 0;
+    while (k < badan.length) {
+      const mm = badan.slice(k).match(/^\s*,?\s*([A-Za-z_-]+)\s*=\s*/); if (!mm) break; k += mm[0].length; const nama = mm[1].toLowerCase(); let v = '';
+      if (badan[k] === '{') { let d = 0, a = k; do { if (badan[k] === '{') d++; else if (badan[k] === '}') d--; k++; } while (k < badan.length && d > 0); v = badan.slice(a + 1, k - 1); }
+      else if (badan[k] === '"') { const e = badan.indexOf('"', k + 1); v = badan.slice(k + 1, e); k = e + 1; }
+      else { const e = badan.slice(k).search(/[,}]|$/); v = badan.slice(k, k + e); k += e; }
+      f[nama] = v.replace(/[{}]/g, '').replace(/\\&/g, '&').replace(/\s+/g, ' ').trim();
+    }
+    const tipe = m[1].toLowerCase(); i = j;
+    if (!f.title || tipe === 'comment' || tipe === 'string') continue;
+    const penulis = (f.author || '').split(/\s+and\s+/i).map(a => a.includes(',') ? a.split(',').map(x => x.trim()).reverse().join(' ') : a.trim()).filter(Boolean).join(', ');
+    const wadah = f.journal || f.booktitle || f.publisher || f.school || '';
+    const vol = f.volume ? ` ${f.volume}${f.number ? `(${f.number})` : ''}` : '', hal = f.pages ? `, ${f.pages.replace(/--?/, '–')}` : '';
+    out.push({ judul: f.title, penulis: penulis || 'Tidak tercantum', venue: (wadah + vol + hal).trim() || null, tahun: /^\d{4}$/.test(f.year || '') ? +f.year : null,
+      jenis: { article: 'Jurnal', inproceedings: 'Konferensi', conference: 'Konferensi', proceedings: 'Konferensi', book: 'Buku', incollection: 'Bab buku', inbook: 'Bab buku' }[tipe] || 'Lainnya',
+      doi: f.doi ? f.doi.replace(/^https?:\/\/(dx\.)?doi\.org\//i, '') : null, tautan: /^https?:\/\//.test(f.url || '') ? f.url : null });
+  }
+  return out;
+}
+function imporBib(ctx) {
+  openForm({ title: 'Impor publikasi dari BibTeX', submit: 'Impor', wide: true,
+    intro: 'Di Google Scholar: buka profil Anda, centang semua artikel, klik <b>Ekspor</b> → <b>BibTeX</b>, lalu salin semua teksnya ke sini. Publikasi yang judulnya sudah ada dilewati, jadi aman diimpor berulang.',
+    fields: [{ name: 'bib', label: 'Teks BibTeX', type: 'textarea', rows: 12, full: true, placeholder: '@article{sasmito2025fast,\n  title={Fast Random Opposition-based Learning ...},\n  author={Sasmito, Ayomi and Daniel, Richard},\n  ...\n}' }],
+    onMount: d => { const t = d.el.querySelector('[name=bib]'), h = document.createElement('p'); h.className = 'small muted mt-8'; t.after(h);
+      t.oninput = () => { const l = uraiBib(t.value), ada = new Set(S.publikasi.map(p => normJudul(p.judul))), baru = l.filter(x => !ada.has(normJudul(x.judul)));
+        h.textContent = l.length ? `${l.length} entri terbaca: ${baru.length} baru, ${l.length - baru.length} sudah ada.` : ''; }; },
+    validate: v => ({ bib: !uraiBib(v.bib).length && 'Tidak ada entri BibTeX yang terbaca.' }),
+    onSubmit: async v => {
+      const ada = new Set(S.publikasi.map(p => normJudul(p.judul))), seen = new Set();
+      const baru = uraiBib(v.bib).filter(x => { const n = normJudul(x.judul); if (ada.has(n) || seen.has(n)) return false; seen.add(n); return true; });
+      if (!baru.length) { toast('Semua publikasi sudah ada.', 'info'); return; }
+      const r = await sb.from('publikasi').insert(baru).select('id'); if (r.error) { gagal(r.error, 'Impor gagal.'); return false; }
+      toast(`${baru.length} publikasi ditambahkan. Lengkapi indeks dan sitasi bila perlu.`); ctx.reload(); } });
+}
+function formMetrik(ctx) {
+  const m = (S.profil && S.profil.metrik) || {};
+  const F = [['gs_sitasi', 'Sitasi Google Scholar'], ['gs_h', 'h-index Google Scholar'], ['gs_i10', 'i10-index Google Scholar'], ['scopus_dokumen', 'Dokumen Scopus'], ['scopus_sitasi', 'Sitasi Scopus'], ['scopus_h', 'h-index Scopus'], ['sinta_skor', 'Skor SINTA (overall)'], ['sinta_skor_3th', 'Skor SINTA 3 tahun']];
+  openForm({ title: 'Metrik sitasi', submit: 'Simpan metrik', wide: true,
+    intro: 'Angka ini tampil di bagian Publikasi pada profil. Salin dari halaman SINTA atau Google Scholar Anda, lalu perbarui tanggalnya. Kosongkan yang tidak ingin ditampilkan.',
+    fields: [...F.map(([k, l]) => ({ name: k, label: l, type: 'number', value: m[k] ?? '', min: 0, optional: true })), { name: 'per', label: 'Data per', value: m.per || '', placeholder: 'Desember 2026', optional: true }],
+    onSubmit: async v => { const o = { sumber: 'SINTA' }; F.forEach(([k]) => { if (v[k] !== '') o[k] = +v[k]; }); if (v.per) o.per = v.per;
+      const r = await sb.from('profil_akademik').update({ metrik: o }).eq('dosen_id', S.dosenId).select('dosen_id'); if (r.error) { gagal(r.error, 'Metrik gagal disimpan.'); return false; }
+      toast('Metrik disimpan.'); ctx.reload(); } });
+}
+
+/* ---------- penelitian & pengabdian ---------- */
+const rupiah = n => 'Rp' + Number(n).toLocaleString('id-ID');
+function hibah(isi, ctx) {
+  const l = (S.hibah || []).slice().sort((a, b) => (b.tahun || 0) - (a.tahun || 0) || a.urutan - b.urutan);
+  const grup = j => l.filter(x => x.jenis === j);
+  const daftar = (j, judul) => panel(`${judul} (${grup(j).length})`, grup(j).length ? `<div class="list">${grup(j).map(x => `<div class="row"><div class="datebox"><b style="font-size:15px">${esc(x.tahun || '—')}</b><span>${esc(x.peran)}</span></div>
+      <div class="main-col"><div class="title">${esc(x.judul)}</div><div class="sub">${x.skema ? `<span>${esc(x.skema)}</span>` : ''}${x.ketua ? `<span>Ketua: ${esc(x.ketua)}</span>` : ''}${x.dana ? `<span>${rupiah(x.dana)}${x.tampil_dana ? '' : ' (tidak tampil di profil)'}</span>` : ''}</div></div>
+      <div class="side"><button class="iconbtn" data-he="${x.id}" aria-label="Ubah">${icon('edit')}</button><button class="iconbtn" data-hd="${x.id}" aria-label="Hapus">${icon('trash')}</button></div></div>`).join('')}</div>`
+      : empty({ ic: 'book', title: `Belum ada ${judul.toLowerCase()}` }), { flush: true });
+  isi.innerHTML = `<div class="toolbar"><button class="btn" data-add>${icon('plus')}Tambah</button>${S.profil && S.profil.kontak && safeUrl(S.profil.kontak.sinta) ? `<a class="btn subtle" href="${esc(safeUrl(S.profil.kontak.sinta))}?view=researches" target="_blank" rel="noopener">${icon('external')}Buka SINTA</a>` : ''}</div>
+    ${notice('Nominal dana tidak tampil di profil publik kecuali Anda mencentang "Tampilkan nominal dana" pada entri tersebut.')}
+    <div class="stack mt-16">${daftar('Penelitian', 'Penelitian & hibah')}${daftar('Pengabdian', 'Pengabdian kepada masyarakat')}</div>`;
+  isi.querySelector('[data-add]').onclick = () => formHibah(ctx);
+  isi.querySelectorAll('[data-he]').forEach(b => b.onclick = () => formHibah(ctx, l.find(x => x.id === b.dataset.he)));
+  isi.querySelectorAll('[data-hd]').forEach(b => b.onclick = async () => { if (!await confirmDialog('Hapus entri ini dari profil?', { ok: 'Hapus', danger: true })) return;
+    const r = await sb.from('hibah').delete().eq('id', b.dataset.hd).select('id'); if (r.error) return gagal(r.error, 'Gagal menghapus.'); toast('Entri dihapus.'); ctx.reload(); });
+}
+function formHibah(ctx, x = null) {
+  openForm({ title: x ? 'Ubah penelitian/pengabdian' : 'Tambah penelitian/pengabdian', submit: 'Simpan', wide: true,
+    fields: [{ name: 'jenis', label: 'Jenis', type: 'select', value: x ? x.jenis : 'Penelitian', options: [['Penelitian', 'Penelitian / hibah'], ['Pengabdian', 'Pengabdian kepada masyarakat']] },
+      { name: 'peran', label: 'Peran Anda', type: 'select', value: x ? x.peran : 'Ketua', options: [['Ketua', 'Ketua'], ['Anggota', 'Anggota']] },
+      { name: 'judul', label: 'Judul', value: x ? x.judul : '', required: true, full: true },
+      { name: 'ketua', label: 'Ketua', value: x ? x.ketua || '' : 'Ayomi Sasmito', optional: true }, { name: 'tahun', label: 'Tahun', type: 'number', value: x ? x.tahun || '' : new Date().getFullYear(), min: 1990, max: 2100 },
+      { name: 'anggota', label: 'Anggota', value: x ? x.anggota || '' : '', full: true, optional: true, placeholder: 'Pisahkan dengan koma' },
+      { name: 'skema', label: 'Skema', value: x ? x.skema || '' : '', optional: true, placeholder: 'Penelitian Dosen Pemula (PDP)' }, { name: 'sumber', label: 'Sumber dana', value: x ? x.sumber || '' : '', optional: true, placeholder: 'Internal, BIMA, LPDP' },
+      { name: 'dana', label: 'Dana (Rp)', type: 'number', value: x ? x.dana ?? '' : '', min: 0, optional: true }, { name: 'urutan', label: 'Urutan dalam tahun yang sama', type: 'number', value: x ? x.urutan : 0, optional: true },
+      { name: 'tampil_dana', label: 'Tampilkan nominal dana di profil publik', type: 'checkbox', value: x ? x.tampil_dana : false, full: true }],
+    validate: v => ({ judul: !v.judul && 'Isi judul.', tahun: v.tahun && (+v.tahun < 1990 || +v.tahun > 2100) && 'Tahun tidak wajar.' }),
+    onSubmit: async v => { const o = { jenis: v.jenis, peran: v.peran, judul: v.judul, ketua: v.ketua || null, anggota: v.anggota || null, skema: v.skema || null, sumber: v.sumber || null,
+        tahun: v.tahun ? +v.tahun : null, dana: v.dana === '' ? null : +v.dana, urutan: +v.urutan || 0, tampil_dana: !!v.tampil_dana };
+      const r = x ? await sb.from('hibah').update(o).eq('id', x.id).select('id') : await sb.from('hibah').insert(o).select('id');
+      if (r.error) { gagal(r.error, 'Gagal menyimpan.'); return false; } toast('Tersimpan.'); ctx.reload(); } });
+}
+
 /* ---------- akses mahasiswa ---------- */
 function akses(isi, ctx) {
-  const semua = semuaNIM(), kode = new Map(S.akses.map(a => [a.nim, a])), belum = semua.filter(x => !kode.has(x.nim));
+  const semua = semuaNIM(), sudah = semua.filter(x => sudahDaftar(x.nim)).length;
   const q = cari.toLowerCase(), l = semua.filter(x => !q || (x.nim + ' ' + x.nama).toLowerCase().includes(q));
-  isi.innerHTML = `${notice('Mahasiswa masuk ke portal dengan <b>NIM + kode pribadi</b>. Kode hanya bisa dilihat dosen. Bagikan secara pribadi (misalnya lewat pesan langsung), bukan di grup kelas.')}
-    <div class="toolbar mt-16"><button class="btn" data-semua ${belum.length ? '' : 'disabled'}>${icon('key')}Buat kode untuk ${belum.length} mahasiswa</button>
-      <button class="btn ghost" data-tambah>${icon('plus')}Tambah manual</button><button class="btn ghost" data-unduh ${S.akses.length ? '' : 'disabled'}>${icon('download')}Unduh CSV</button>
-      <button class="btn ghost no-print" data-cetak ${S.akses.length ? '' : 'disabled'}>${icon('printer')}Cetak</button>
+  const minta = (S.permintaanKode || []).filter(x => x.status === 'menunggu');
+  isi.innerHTML = `${minta.length ? panel(`Permintaan reset akses (${minta.length})`, `<div class="list">${minta.map(m => { const dikenal = semua.find(x => x.nim === m.nim);
+      return `<div class="row"><div class="main-col"><div class="title">${esc(m.nama)} <span class="muted">${esc(m.nim)}</span></div>
+        <div class="sub"><span>${esc(m.kontak || 'Tanpa kontak')}</span><span>${fmtWaktu(m.dibuat)}</span>${dikenal ? `<span>Terdaftar${dikenal.nama && dikenal.nama.toLowerCase() !== String(m.nama).toLowerCase() ? ` sebagai ${esc(dikenal.nama)}` : ''}</span>` : '<span class="badge warn">NIM belum dikenal</span>'}</div></div>
+        <div class="side"><button class="btn sm" data-kirim="${esc(m.id)}">${icon('refresh')}Reset akses</button><button class="btn ghost sm" data-abaikan="${esc(m.id)}">Abaikan</button></div></div>`; }).join('')}</div>
+      <p class="small muted mt-12">Mahasiswa ini lupa kode pribadi dan kode pemulihannya. Periksa nama dan NIM, lalu reset agar ia bisa membuat kode baru.</p>`, { flush: false }) + '<div style="height:18px"></div>' : ''}
+    ${notice('Mahasiswa masuk dengan <b>NIM</b>. Saat masuk pertama, mereka membuat kode pribadi sendiri dan menerima <b>kode pemulihan</b> untuk mengatur ulang kode tanpa bantuan dosen. Kode tersimpan dalam bentuk terenkripsi, jadi dosen pun tidak bisa melihatnya. Jika ada yang memakai NIM orang lain lebih dulu, reset NIM itu lalu minta pemiliknya masuk lagi.')}
+    <div class="toolbar mt-16"><button class="btn ghost" data-tambah>${icon('plus')}Izinkan NIM lain</button><button class="btn ghost" data-unduh ${semua.length ? '' : 'disabled'}>${icon('download')}Unduh status</button>
+      <span class="small muted">${sudah} dari ${semua.length} mahasiswa sudah membuat kode</span>
       <div class="search grow">${icon('search')}<input class="input" type="search" data-q value="${esc(cari)}" placeholder="Cari NIM atau nama" aria-label="Cari"></div></div>
-    <section class="panel">${l.length ? `<div class="table-wrap"><table class="data stack-sm"><thead><tr><th>NIM</th><th>Nama</th><th>Tercatat di</th><th>Kode pribadi</th><th></th></tr></thead><tbody>
-      ${l.map(x => { const a = kode.get(x.nim); return `<tr><td data-l="NIM">${esc(x.nim)}</td><td data-l="Nama">${esc(x.nama || '—')}</td><td data-l="Tercatat di" class="small muted">${[...x.sumber].filter(s => s !== 'Kode').join(', ') || 'Manual'}</td>
-        <td data-l="Kode">${a ? `<code style="font:700 14px var(--f-stat);letter-spacing:.12em">${esc(a.kode)}</code>` : '<span class="badge warn">Belum ada</span>'}</td>
-        <td class="no-print" style="text-align:right;white-space:nowrap">${a ? `<button class="btn subtle sm" data-ganti="${esc(x.nim)}">Ganti kode</button><button class="iconbtn" data-cabut="${esc(x.nim)}" aria-label="Cabut akses">${icon('trash')}</button>` : `<button class="btn subtle sm" data-satu="${esc(x.nim)}">Buat kode</button>`}</td></tr>`; }).join('')}</tbody></table></div>`
+    <section class="panel">${l.length ? `<div class="table-wrap"><table class="data stack-sm"><thead><tr><th>NIM</th><th>Nama</th><th>Tercatat di</th><th>Akses portal</th><th></th></tr></thead><tbody>
+      ${l.map(x => { const lain = [...x.sumber].filter(s => s !== 'Kode'), manual = !lain.length; return `<tr><td data-l="NIM">${esc(x.nim)}</td><td data-l="Nama">${esc(x.nama || '—')}</td><td data-l="Tercatat di" class="small muted">${lain.join(', ') || 'Ditambahkan manual'}</td>
+        <td data-l="Akses">${aksesChip(x.nim)}</td>
+        <td class="no-print" style="text-align:right;white-space:nowrap">${sudahDaftar(x.nim) ? `<button class="btn subtle sm" data-reset="${esc(x.nim)}">Reset akses</button>` : ''}${manual ? `<button class="iconbtn" data-cabut="${esc(x.nim)}" aria-label="Hapus izin ${esc(x.nim)}">${icon('trash')}</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`
       : empty({ ic: 'key', title: cari ? 'Tidak ada yang cocok' : 'Belum ada mahasiswa', text: 'Mahasiswa muncul di sini setelah ada di daftar kelas, keaktifan, nilai, atau bimbingan.' })}</section>`;
   const inp = isi.querySelector('[data-q]'); inp.oninput = () => { cari = inp.value; const p = inp.selectionStart; akses(isi, ctx); const n = isi.querySelector('[data-q]'); n.focus(); n.setSelectionRange(p, p); };
-  isi.querySelector('[data-semua]').onclick = () => buatKode(belum, ctx);
-  isi.querySelector('[data-unduh]').onclick = () => unduhKode(semua.filter(x => kode.has(x.nim)));
-  isi.querySelector('[data-cetak]').onclick = () => window.print();
-  isi.querySelectorAll('[data-satu]').forEach(b => b.onclick = () => buatKode([semua.find(x => x.nim === b.dataset.satu)], ctx));
-  isi.querySelectorAll('[data-ganti]').forEach(b => b.onclick = async () => { if (!await confirmDialog(`Ganti kode ${b.dataset.ganti}?`, { ok: 'Ganti kode', detail: 'Kode lama langsung tidak berlaku. Mahasiswa perlu masuk ulang dengan kode baru.' })) return;
-    const r = await sb.from('akses_mahasiswa').update({ kode: kodeAcak(), dibuat: new Date().toISOString() }).eq('nim', b.dataset.ganti).select(); if (r.error) return gagal(r.error, 'Gagal mengganti kode.'); toast('Kode baru dibuat.'); ctx.reload(); });
-  isi.querySelectorAll('[data-cabut]').forEach(b => b.onclick = async () => { if (!await confirmDialog(`Cabut akses ${b.dataset.cabut}?`, { ok: 'Cabut akses', danger: true, detail: 'Mahasiswa ini tidak bisa lagi membuka data pribadinya sampai dibuatkan kode baru. Data nilai dan bimbingan tidak terhapus.' })) return;
-    const r = await sb.from('akses_mahasiswa').delete().eq('nim', b.dataset.cabut).select(); if (r.error) return gagal(r.error, 'Gagal mencabut akses.'); toast('Akses dicabut.'); ctx.reload(); });
-  isi.querySelector('[data-tambah]').onclick = () => openForm({ title: 'Tambah akses mahasiswa', submit: 'Buat kode', drawer: false,
+  isi.querySelector('[data-unduh]').onclick = () => unduhStatus(semua);
+  isi.querySelectorAll('[data-reset]').forEach(b => b.onclick = () => resetAkses(b.dataset.reset, ctx));
+  isi.querySelectorAll('[data-cabut]').forEach(b => b.onclick = async () => { if (!await confirmDialog(`Hapus izin ${b.dataset.cabut}?`, { ok: 'Hapus izin', danger: true, detail: 'NIM ini tidak bisa lagi masuk portal. Data bimbingannya tidak terhapus.' })) return;
+    const r = await sb.from('akses_mahasiswa').delete().eq('nim', b.dataset.cabut).select('nim'); if (r.error) return gagal(r.error, 'Gagal menghapus.'); toast('Izin dihapus.'); ctx.reload(); });
+  isi.querySelectorAll('[data-kirim]').forEach(b => b.onclick = () => prosesPermintaan(minta.find(m => m.id === b.dataset.kirim), semua, ctx));
+  isi.querySelectorAll('[data-abaikan]').forEach(b => b.onclick = async () => {
+    if (!await confirmDialog('Abaikan permintaan ini?', { ok: 'Abaikan', detail: 'Gunakan bila NIM atau nama tidak sesuai. Kode mahasiswa tidak berubah.' })) return;
+    const r = await sb.from('permintaan_kode').update({ status: 'diabaikan', diproses: new Date().toISOString() }).eq('id', b.dataset.abaikan).select();
+    if (r.error) return gagal(r.error, 'Gagal menyimpan.'); toast('Permintaan diabaikan.', 'info'); ctx.reload(); });
+  isi.querySelector('[data-tambah]').onclick = () => openForm({ title: 'Izinkan NIM lain', submit: 'Izinkan', drawer: false,
+    intro: 'Untuk mahasiswa yang belum ada di daftar kelas mana pun, misalnya mahasiswa bimbingan tugas akhir. Setelah diizinkan, ia bisa masuk dengan NIM dan membuat kode sendiri.',
     fields: [{ name: 'nim', label: 'NIM', required: true }, { name: 'nama', label: 'Nama', required: true }],
-    validate: v => ({ nim: !v.nim && 'Isi NIM.', nama: !v.nama && 'Isi nama.' }),
-    onSubmit: async v => { await buatKode([{ nim: v.nim, nama: v.nama }], ctx, { timpa: false }); } });
+    validate: v => ({ nim: !/^[0-9A-Za-z.-]{4,20}$/.test(v.nim || '') && 'Isi NIM yang valid.', nama: !v.nama && 'Isi nama.' }),
+    onSubmit: async v => { if (!await tambahNIM([{ nim: v.nim.trim(), nama: v.nama.trim() }], ctx)) return false; } });
+}
+
+async function prosesPermintaan(m, semua, ctx) {
+  if (!m) return;
+  const dikenal = semua.find(x => x.nim === m.nim), nama = (dikenal && dikenal.nama) || m.nama;
+  if (!dikenal) {
+    if (!await confirmDialog(`NIM ${m.nim} belum tercatat di kelas mana pun.`, { ok: 'Izinkan dan reset', detail: 'Pastikan pengirim memang mahasiswa Anda. NIM ini akan diizinkan masuk portal.' })) return;
+    if (!await tambahNIM([{ nim: m.nim, nama: m.nama }], { reload: async () => {} })) return;
+  }
+  if (!await resetAkses(m.nim, ctx, { tanya: false })) return;
+  await sb.from('permintaan_kode').update({ status: 'selesai', diproses: new Date().toISOString() }).eq('id', m.id);
+  const pesan = `Halo ${String(nama).split(' ')[0]}, akses portal Ayomi Academic Anda sudah direset.\nBuka ${alamatPortal()}, masukkan NIM ${m.nim}, lalu buat kode pribadi baru. Simpan kode pemulihan yang muncul agar lain kali bisa mengatur ulang kode sendiri.`;
+  const k = String(m.kontak || '').trim(), telp = k.replace(/[^\d+]/g, ''), email = /@/.test(k);
+  const wa = !email && telp.length >= 9 ? 'https://wa.me/' + telp.replace(/^\+/, '').replace(/^0/, '62') + '?text=' + encodeURIComponent(pesan) : '';
+  const d = openDialog({ title: 'Akses direset',
+    body: `<p><b>${esc(nama)}</b> (${esc(m.nim)}) sekarang bisa membuat kode baru. Beri tahu ia lewat pesan ini:</p>
+      <div class="field mt-16"><label for="pesanKode">Pesan siap kirim</label><textarea id="pesanKode" rows="5" readonly>${esc(pesan)}</textarea></div>`,
+    foot: `<button class="btn ghost" data-salin>${icon('copy')}Salin pesan</button>${wa ? `<a class="btn" href="${wa}" target="_blank" rel="noopener">Kirim lewat WhatsApp</a>` : email ? `<a class="btn" href="mailto:${encodeURIComponent(k)}?subject=${encodeURIComponent('Akses portal Ayomi Academic')}&body=${encodeURIComponent(pesan)}">Kirim lewat email</a>` : ''}<button class="btn ghost" data-close>Selesai</button>`,
+    onClose: () => ctx.reload() });
+  d.el.querySelector('[data-salin]').onclick = async () => { try { await navigator.clipboard.writeText(pesan); toast('Pesan disalin.'); } catch { d.el.querySelector('#pesanKode').select(); toast('Tekan Ctrl+C untuk menyalin.', 'info'); } };
 }
 
 /* ---------- tampilan & keamanan ---------- */

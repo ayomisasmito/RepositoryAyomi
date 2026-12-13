@@ -6,3 +6,4 @@ export { nilai } from './nilai.js';
 export { keaktifan } from './keaktifan.js';
 export { laporan } from './laporan.js';
 export { pengaturan } from './pengaturan.js';
+export { tulisan } from './tulisan.js';

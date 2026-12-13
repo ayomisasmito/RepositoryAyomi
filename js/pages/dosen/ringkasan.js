@@ -4,7 +4,7 @@ import { agenda } from '../../data/agenda.js';
 import { esc } from '../../lib/dom.js';
 import { icon } from '../../lib/icons.js';
 import { today, addDays, sapaan, fmtP, fmtWaktu, nf, BULAN } from '../../lib/format.js';
-import { empty, panel, stat } from '../../lib/ui.js';
+import { empty, panel, stat, notice } from '../../lib/ui.js';
 import { pageHead } from '../../shell.js';
 import { agendaHTML, ikatAgenda } from '../../components/views.js';
 import { barisBimbingan, ikatBaris } from './bimbingan.js';
@@ -35,6 +35,7 @@ export async function ringkasan(el, ctx) {
       ${stat('Permintaan menunggu', tunggu.length, { ic: 'users', accent: tunggu.length > 0, href: '#/dosen/bimbingan' })}
       ${stat('Mata kuliah aktif', kelasAktif().length, { ic: 'book', href: '#/dosen/kursus' })}
       ${stat('Bimbingan 7 hari', terjadwal.length, { ic: 'calendar', href: '#/dosen/kalender' })}</div>
+    ${(S.permintaanKode || []).some(x => x.status === 'menunggu') ? `<div style="margin-bottom:18px">${notice(`<b>${S.permintaanKode.filter(x => x.status === 'menunggu').length} mahasiswa meminta reset akses portal.</b> <a href="#/dosen/pengaturan?tab=akses">Tinjau permintaan</a>`, 'warn')}</div>` : ''}
     <div class="grid main-side"><div class="stack">
       ${panel('Permintaan bimbingan', tunggu.length ? `<div class="list">${tunggu.slice(0, 5).map(b => barisBimbingan(b, { ringkas: true })).join('')}</div>` : empty({ ic: 'ok', title: 'Semua permintaan sudah ditinjau' }), { flush: true, more: `<a class="more" href="#/dosen/bimbingan">Semua</a>` })}
       ${panel('Agenda 7 hari ke depan', `<div class="list">${agendaHTML(ev, { kosong: 'Tidak ada agenda 7 hari ke depan.' })}</div>`, { flush: true, more: `<a class="more" href="#/dosen/kalender">Kalender</a>` })}

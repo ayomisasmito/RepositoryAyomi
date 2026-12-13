@@ -9,7 +9,7 @@ import { pageHead } from '../shell.js';
 import { agendaHTML, ikatAgenda } from './views.js';
 import { pengumumanHTML, ikatPengumuman, materiHTML, ikatMateri } from './konten.js';
 import { formKelas, formInfoKelas, formBerkas, formPengumuman, hapusBaris, simpanTabel } from './forms.js';
-import { formRoster, buatKode, unduhKode, kodeChip } from './akses.js';
+import { formRoster, unduhStatus, aksesChip, sudahDaftar } from './akses.js';
 
 const tabAktif = {};
 export async function kursusDetail(el, ctx, [id], role) {
@@ -87,16 +87,15 @@ export async function kursusDetail(el, ctx, [id], role) {
       const poin = {}; S.keaktifan.filter(x => x.kelas_id === id).forEach(x => poin[x.nim] = (poin[x.nim] || 0) + (+x.poin || 0));
       const nil = {}; S.nilai.filter(x => x.kelas_id === id).forEach(x => nil[x.nim] = x);
       isi.innerHTML = `<div class="toolbar"><button class="btn" data-roster>${icon('plus')}Tambah atau tempel daftar</button>
-          <button class="btn ghost" data-kode ${roster.length ? '' : 'disabled'}>${icon('key')}Buat kode yang belum ada</button>
-          <button class="btn ghost" data-unduh ${roster.length ? '' : 'disabled'}>${icon('download')}Unduh daftar kode</button></div>
-        <section class="panel">${roster.length ? `<div class="table-wrap"><table class="data stack-sm"><thead><tr><th>NIM</th><th>Nama</th><th>Kode pribadi</th><th class="num">Poin</th><th class="num">Nilai</th><th></th></tr></thead><tbody>
-          ${roster.map(r => `<tr><td data-l="NIM">${esc(r.nim)}</td><td data-l="Nama">${esc(r.nama)}</td><td data-l="Kode">${kodeChip(r.nim)}</td><td data-l="Poin" class="num">${nf(poin[r.nim] || 0)}</td><td data-l="Nilai" class="num">${nil[r.nim] ? nf(+nil[r.nim].nilai) : '—'}</td>
+          <button class="btn ghost" data-unduh ${roster.length ? '' : 'disabled'}>${icon('download')}Unduh status akses</button>
+          ${roster.length ? `<span class="small muted" style="margin-left:auto">${roster.filter(r => sudahDaftar(r.nim)).length} dari ${roster.length} sudah membuat kode</span>` : ''}</div>
+        <section class="panel">${roster.length ? `<div class="table-wrap"><table class="data stack-sm"><thead><tr><th>NIM</th><th>Nama</th><th>Akses portal</th><th class="num">Poin</th><th class="num">Nilai</th><th></th></tr></thead><tbody>
+          ${roster.map(r => `<tr><td data-l="NIM">${esc(r.nim)}</td><td data-l="Nama">${esc(r.nama)}</td><td data-l="Akses">${aksesChip(r.nim)}</td><td data-l="Poin" class="num">${nf(poin[r.nim] || 0)}</td><td data-l="Nilai" class="num">${nil[r.nim] ? nf(+nil[r.nim].nilai) : '—'}</td>
             <td><button class="iconbtn" data-rm="${r.id}" aria-label="Keluarkan ${esc(r.nama)}">${icon('trash')}</button></td></tr>`).join('')}</tbody></table></div>`
-          : empty({ ic: 'users', title: 'Belum ada daftar mahasiswa', text: 'Tempel daftar dari Excel atau SIAKAD. Daftar ini dipakai untuk kode pribadi, keaktifan, dan laporan.' })}</section>`;
+          : empty({ ic: 'users', title: 'Belum ada daftar mahasiswa', text: 'Tempel daftar dari Excel atau SIAKAD. Mahasiswa di daftar ini bisa masuk portal dengan NIM. Daftar juga dipakai untuk keaktifan dan laporan.' })}</section>`;
       isi.querySelector('[data-roster]').onclick = () => formRoster(ctx, id);
-      const kb = isi.querySelector('[data-kode]'); if (kb) kb.onclick = () => buatKode(roster.map(r => ({ nim: r.nim, nama: r.nama })), ctx);
-      const ub = isi.querySelector('[data-unduh]'); if (ub) ub.onclick = () => unduhKode(roster.map(r => ({ nim: r.nim, nama: r.nama })), 'kode-' + k.kode);
-      isi.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => hapusBaris('mahasiswa', b.dataset.rm, ctx, 'Keluarkan mahasiswa ini dari daftar kelas? Kode pribadi, poin, dan nilainya tetap tersimpan.', 'Dikeluarkan dari daftar.'));
+      const ub = isi.querySelector('[data-unduh]'); if (ub) ub.onclick = () => unduhStatus(roster.map(r => ({ nim: r.nim, nama: r.nama })), 'akses-' + k.kode);
+      isi.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => hapusBaris('mahasiswa', b.dataset.rm, ctx, 'Keluarkan mahasiswa ini dari daftar kelas? Akses portal, poin, dan nilainya tetap tersimpan.', 'Dikeluarkan dari daftar.'));
     }
   };
   el.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => show(b.dataset.tab));

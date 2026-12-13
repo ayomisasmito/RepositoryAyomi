@@ -69,3 +69,52 @@ export function ikatFilter(root, sumber, render) {
   };
   [q, fk, fj, fs].filter(Boolean).forEach(x => x.addEventListener('input', go)); go();
 }
+
+/* ---------- direktori semester → mata kuliah → pertemuan ---------- */
+const URUT_SEM = { ganjil: 1, genap: 2, antara: 3, pendek: 3 };
+/** {label, key} semester sebuah kelas: dari isian semester + tahun akademik, atau ditebak dari tanggal mulai kuliah */
+export function semesterOf(k) {
+  if (k.semester || k.tahun) {
+    const y = +(String(k.tahun).match(/\d{4}/) || [0])[0], s = URUT_SEM[String(k.semester).toLowerCase().trim()] || 0;
+    return { label: `${k.semester} ${k.tahun}`.trim(), key: `${String(y).padStart(4, '0')}-${s}` };
+  }
+  if (k.mulai) {
+    const [y, m] = k.mulai.split('-').map(Number);
+    if (m >= 8) return { label: `Ganjil ${y}/${y + 1}`, key: `${y}-1` };
+    if (m === 1) return { label: `Ganjil ${y - 1}/${y}`, key: `${y - 1}-1` };
+    return { label: `Genap ${y - 1}/${y}`, key: `${y - 1}-2` };
+  }
+  return { label: 'Tanpa semester', key: '0000-0' };
+}
+export function direktoriHTML(berkas, role, { kosong = 'Belum ada berkas.', buka = '' } = {}) {
+  const sem = new Map();
+  berkas.forEach(b => {
+    const k = kelasById(b.kelasId); if (!k) return; const s = semesterOf(k);
+    if (!sem.has(s.key)) sem.set(s.key, { label: s.label, kelas: new Map() });
+    const m = sem.get(s.key).kelas; if (!m.has(k.id)) m.set(k.id, { k, l: [] }); m.get(k.id).l.push(b);
+  });
+  if (!sem.size) return `<section class="panel">${empty({ ic: 'folder', title: kosong })}</section>`;
+  const keys = [...sem.keys()].sort().reverse(), base = role === 'dosen' ? '#/dosen' : '#/mhs';
+  return keys.map((key, i) => {
+    const s = sem.get(key), ks = [...s.kelas.values()].sort((a, b) => String(a.k.kode).localeCompare(String(b.k.kode)));
+    const n = ks.reduce((t, x) => t + x.l.length, 0);
+    return `<details class="dir-sem"${i === 0 || buka ? ' open' : ''}><summary><span class="dir-ico">${icon('folder')}</span><span class="dir-t">${esc(s.label)}</span><span class="small muted">${ks.length} mata kuliah, ${n} berkas</span></summary>
+      <div class="dir-body">${ks.map(({ k, l }) => {
+        const per = new Map(); l.forEach(b => { const p = b.pertemuan || 0; if (!per.has(p)) per.set(p, []); per.get(p).push(b); });
+        const ps = [...per.keys()].sort((a, b) => (a || 999) - (b || 999));
+        return `<details class="dir-mk"${buka ? ' open' : ''}><summary><span class="dot" style="background:${warnaKelas(k)}"></span><span class="dir-t"><b>${esc(k.kode)}</b> ${esc(k.nama)}</span>${k.arsip ? '<span class="badge plain">Arsip</span>' : ''}<span class="small muted">${l.length} berkas</span></summary>
+          <div class="dir-isi"><a class="small" href="${base}/kursus/${k.id}">Buka halaman mata kuliah</a>
+          ${ps.map(p => `<h4 class="dir-p">${p ? `Pertemuan ${p}` : 'Tanpa nomor pertemuan'}</h4>${materiHTML(per.get(p).sort((a, b) => String(a.tgl).localeCompare(String(b.tgl))), role, { tampilKelas: false })}`).join('')}</div></details>`;
+      }).join('')}</div></details>`;
+  }).join('');
+}
+/** Pasang pencarian + daftar direktori ke root. sumber(): daftar berkas */
+export function ikatDirektori(root, sumber, role, ctx, opsi = {}) {
+  const q = root.querySelector('[data-dq]'), wadah = root.querySelector('[data-dir]');
+  const go = () => { const t = (q ? q.value : '').toLowerCase().trim();
+    const l = sumber().filter(b => !t || (b.judul + ' ' + (b.cat || '') + ' ' + ((kelasById(b.kelasId) || {}).nama || '') + ' ' + ((kelasById(b.kelasId) || {}).kode || '')).toLowerCase().includes(t));
+    wadah.innerHTML = direktoriHTML(l, role, { ...opsi, buka: t, kosong: t ? 'Tidak ada yang cocok.' : opsi.kosong }); ikatMateri(wadah, ctx); };
+  if (q) q.addEventListener('input', go); go();
+}
+export const direktoriShellHTML = (ph = 'Cari judul, mata kuliah, atau catatan') =>
+  `<div class="toolbar"><div class="search grow">${icon('search')}<input class="input" type="search" data-dq placeholder="${ph}" aria-label="Cari di direktori"></div></div><div data-dir class="stack" style="gap:12px"></div>`;

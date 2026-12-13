@@ -52,10 +52,10 @@ export function rincianAcara(e, ctx, role) {
       <dl class="kv"><dt>Tanggal</dt><dd>${fmt(e.iso)}</dd><dt>Waktu</dt><dd>${rentangJam(e.mulai, e.selesai)}</dd>
       <dt>Tempat</dt><dd>${esc(e.ruang || '—')}</dd>${k ? `<dt>Mata kuliah</dt><dd><a href="#/${role === 'dosen' ? 'dosen' : 'mhs'}/kursus/${k.id}">${esc(k.kode)} ${esc(k.nama)}</a></dd>` : ''}
       ${e.info ? `<dt>Keterangan</dt><dd>${esc(e.info)}</dd>` : ''}</dl>
-      <div class="hstack mt-24"><span class="small muted">Tambahkan ke kalender:</span>
+      ${role !== 'dosen' && (e.tipe === 'akt' || e.tipe === 'sibuk') ? `<p class="small muted mt-16">Butuh bimbingan? Pilih jam kosong atau usulkan waktu di luar kegiatan ini. <a href="#/mhs/bimbingan?ajukan">Ajukan bimbingan</a></p>` : `<div class="hstack mt-24"><span class="small muted">Tambahkan ke kalender:</span>
         <a class="btn subtle sm" href="${outlookURL(ev)}" target="_blank" rel="noopener">Outlook</a>
         <a class="btn subtle sm" href="${googleURL(ev)}" target="_blank" rel="noopener">Google</a>
-        <button class="btn subtle sm" data-a="ics">Unduh .ics</button></div>`,
+        <button class="btn subtle sm" data-a="ics">Unduh .ics</button></div>`}`,
     foot: aksi ? aksi + '<button class="btn ghost" data-close>Tutup</button>' : '<button class="btn ghost" data-close>Tutup</button>'
   });
   d.el.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {

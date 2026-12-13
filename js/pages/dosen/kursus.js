@@ -7,7 +7,7 @@ import { pageHead } from '../../shell.js';
 import { kartuKursus } from '../../components/views.js';
 import { kursusDetail as detail } from '../../components/kursus.js';
 import { formKelas, formPengumuman, formBerkas } from '../../components/forms.js';
-import { pengumumanHTML, ikatPengumuman, materiHTML, ikatMateri, filterMateriHTML, ikatFilter } from '../../components/konten.js';
+import { pengumumanHTML, ikatPengumuman, materiHTML, ikatMateri, filterMateriHTML, ikatFilter, ikatDirektori, direktoriShellHTML } from '../../components/konten.js';
 
 export async function kursus(el, ctx) {
   const aktif = kelasAktif(), arsip = S.kelas.filter(k => k.arsip);
@@ -42,9 +42,15 @@ export async function pengumuman(el, ctx) {
   q.oninput = sk.onchange = go; go();
 }
 
+let modeMateri = 'daftar';
 export async function materi(el, ctx) {
-  el.innerHTML = pageHead('Materi & tugas', 'Slide, modul, latihan, tugas dengan tenggat, dan rujukan untuk setiap mata kuliah.', `<button class="btn" data-tambah>${icon('upload')}Tambah materi</button>`) + filterMateriHTML(S.kelas, { tugas: true }) + '<section class="panel" data-list></section>';
+  el.innerHTML = pageHead('Materi & tugas', 'Slide, modul, latihan, tugas dengan tenggat, dan rujukan untuk setiap mata kuliah.', `<button class="btn" data-tambah>${icon('upload')}Tambah materi</button>`) +
+    `<div class="toolbar"><div class="seg" role="group" aria-label="Tampilan">${[['daftar', 'Daftar & filter'], ['dir', 'Direktori per semester']].map(([k, l]) => `<button data-mode="${k}" aria-pressed="${modeMateri === k}">${l}</button>`).join('')}</div></div><div data-isi></div>`;
   el.querySelector('[data-tambah]').onclick = () => formBerkas(ctx);
-  const list = el.querySelector('[data-list]');
-  ikatFilter(el, () => S.berkas, l => { list.innerHTML = materiHTML(l, 'dosen', { kosong: 'Tidak ada materi yang cocok.' }); ikatMateri(list, ctx); });
+  el.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { modeMateri = b.dataset.mode; ctx.rerender(); });
+  const isi = el.querySelector('[data-isi]');
+  if (modeMateri === 'dir') { isi.innerHTML = direktoriShellHTML(); return ikatDirektori(isi, () => S.berkas, 'dosen', ctx, { kosong: 'Belum ada materi.' }); }
+  isi.innerHTML = filterMateriHTML(S.kelas, { tugas: true }) + '<section class="panel" data-list></section>';
+  const list = isi.querySelector('[data-list]');
+  ikatFilter(isi, () => S.berkas, l => { list.innerHTML = materiHTML(l, 'dosen', { kosong: 'Tidak ada materi yang cocok.' }); ikatMateri(list, ctx); });
 }
