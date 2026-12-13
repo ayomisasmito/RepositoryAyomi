@@ -46,14 +46,19 @@ tabel keaktifan dan nilai secara langsung (memang disengaja demi privasi).
   - Lupa kode: *Lupa kode pribadi?* → isi kode pemulihan + kode baru. Mahasiswa menerima kode pemulihan baru.
   - Kode pemulihan juga hilang: mahasiswa mengirim permintaan. Dosen menekan *Reset akses* di
     Pengaturan → Akses mahasiswa, lalu mahasiswa membuat kode baru dari awal.
-  - Yang boleh masuk: NIM yang ada di daftar kelas, nilai, keaktifan, atau bimbingan, ditambah NIM yang
-    diizinkan manual (*Izinkan NIM lain*, misalnya mahasiswa bimbingan TA).
+  - Yang boleh masuk: hanya NIM di **daftar akses** (Pengaturan → Akses mahasiswa). Dosen mengunggah daftar dari
+    Excel/CSV/tempel, menambah satu per satu, mengedit NIM/nama (opsional ikut memperbarui data kelas, nilai,
+    keaktifan, bimbingan), dan menghapus (satu atau banyak sekaligus). Menempel daftar kelas juga menambah ke daftar akses.
+  - Saat migrasi pertama kali, mahasiswa yang sudah tercatat (kelas, nilai, keaktifan, bimbingan) dimasukkan ke
+    daftar akses satu kali saja; yang kemudian dihapus dosen tidak muncul lagi walau migrasi diulang.
 
 ## Tulisan matematika & galeri
 
 - Dasbor → **Tulisan & galeri**: tulis, ubah, terbitkan/draf, atur urutan, pilih yang tampil di galeri depan (maks. 8).
 - Jenis gambar (dihitung di peramban): atraktor Lorenz, bifurkasi logistik, particle swarm, dinamika replikator,
   grafik f(x), kontur f(x, y) + gradient descent, potret fase dx/dt & dy/dt, atau gambar unggahan/tautan.
+- Isi tulisan bergaya blog, tersusun dari blok: paragraf (tebal, miring, tautan, `$rumus$`), subjudul, rumus,
+  gambar model (bisa beberapa dalam satu tulisan), foto/unggahan, kutipan, daftar, dan pemisah. Ada tab Pratinjau.
 - Rumus ditulis seperti kalkulator (`x^2 + sin(2pi x)`) dan diurai tanpa `eval`. Rumus utama & isi memakai LaTeX
   (`$...$`, `$$...$$`) yang ditampilkan dengan KaTeX dari cdn.jsdelivr.net.
 - Halaman publik: `#/tulisan` dan `#/tulisan/<id>`.

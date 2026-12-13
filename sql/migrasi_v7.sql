@@ -241,14 +241,10 @@ alter table public.sesi_mhs enable row level security;
 alter table public.gagal_masuk enable row level security;
 revoke all on public.sesi_mhs, public.gagal_masuk from anon, authenticated;
 
--- NIM yang dikenal dosen: ada di roster, nilai, keaktifan, bimbingan, atau ditambahkan manual
+-- NIM yang boleh masuk: hanya yang ada di daftar akses (dikelola dosen)
 create or replace function public.mhs_dikenal(p_nim text) returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from akses_mahasiswa where nim = p_nim)
-      or exists (select 1 from mahasiswa where nim = p_nim)
-      or exists (select 1 from nilai_akhir where nim = p_nim)
-      or exists (select 1 from keaktifan where nim = p_nim)
-      or exists (select 1 from bimbingan where nim = p_nim);
+  select exists (select 1 from akses_mahasiswa where nim = trim(coalesce(p_nim,'')));
 $$;
 create or replace function public.mhs_nama(p_nim text) returns text
 language sql stable security definer set search_path = public as $$
@@ -386,7 +382,7 @@ returns table (token text, pulih text)
 language plpgsql security definer set search_path = public, extensions as $$
 declare n text := trim(coalesce(p_nim,'')); k text := upper(trim(coalesce(p_kode,''))); r text; c int;
 begin
-  if not public.mhs_dikenal(n) then raise exception 'NIM belum terdaftar di kelas mana pun. Hubungi dosen.'; end if;
+  if not public.mhs_dikenal(n) then raise exception 'NIM belum ada di daftar mahasiswa. Hubungi dosen.'; end if;
   if k !~ '^[A-Z0-9]{6,20}$' then raise exception 'Kode 6–20 huruf atau angka, tanpa spasi.'; end if;
   r := public.mhs_kode_pulih();
   insert into akses_mahasiswa (nim, nama) values (n, public.mhs_nama(n)) on conflict (nim) do nothing;
@@ -884,6 +880,68 @@ update public.profil_akademik set metrik = '{"sinta_skor":274,"sinta_skor_3th":1
 update public.profil_akademik set kontak = jsonb_build_object(
    'scholar', 'https://scholar.google.com/citations?user=lTPkI9AAAAAJ&hl=id',
    'sinta',   'https://sinta.kemdiktisaintek.go.id/authors/profile/6875521') || coalesce(kontak, '{}'::jsonb);
+
+-- 13) Tulisan bergaya blog (blok isi) & daftar akses yang dikelola dosen ----
+alter table public.pos_matematika add column if not exists blok jsonb not null default '[]'::jsonb;
+
+-- penanda langkah satu kali (agar mahasiswa yang dihapus dosen tidak muncul lagi saat migrasi diulang)
+create table if not exists public.migrasi_tanda (kunci text primary key, waktu timestamptz not null default now());
+alter table public.migrasi_tanda enable row level security;
+revoke all on public.migrasi_tanda from anon, authenticated;
+do $$ begin
+  if not exists (select 1 from public.migrasi_tanda where kunci = 'akses_dari_data_lama') then
+    insert into public.akses_mahasiswa (nim, nama)
+    select distinct on (nim) nim, nama from (
+      select trim(nim) nim, nama, 1 p from public.mahasiswa
+      union all select trim(nim), nama, 2 from public.nilai_akhir
+      union all select trim(nim), nama, 3 from public.keaktifan
+      union all select trim(nim), nama, 4 from public.bimbingan) x
+    where nim is not null and nim <> '' and nama is not null and nama <> ''
+    order by nim, p
+    on conflict (nim) do nothing;
+    insert into public.migrasi_tanda (kunci) values ('akses_dari_data_lama');
+  end if;
+end $$;
+
+
+-- dosen: ubah NIM/nama (opsional ikut memperbarui data kelas, nilai, keaktifan, bimbingan)
+create or replace function public.ubah_akses_mhs(p_lama text, p_nim text, p_nama text, p_semua boolean default true)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare l text := trim(coalesce(p_lama,'')); n text := trim(coalesce(p_nim,'')); m text := trim(coalesce(p_nama,''));
+begin
+  if not public.is_dosen() then raise exception 'Hanya dosen.'; end if;
+  if n !~ '^[0-9A-Za-z.-]{4,20}$' then raise exception 'NIM tidak valid.'; end if;
+  if length(m) < 2 then raise exception 'Isi nama.'; end if;
+  if not exists (select 1 from akses_mahasiswa where nim = l) then raise exception 'Mahasiswa tidak ditemukan.'; end if;
+  if n <> l and exists (select 1 from akses_mahasiswa where nim = n) then raise exception 'NIM % sudah ada di daftar.', n; end if;
+  update akses_mahasiswa set nim = n, nama = m where nim = l;
+  if n <> l then
+    update sesi_mhs set nim = n where nim = l;
+    update gagal_masuk set nim = n where nim = l;
+    update permintaan_kode set nim = n where nim = l;
+  end if;
+  if p_semua then
+    update mahasiswa   set nim = n, nama = m where nim = l;
+    update nilai_akhir set nim = n, nama = m where nim = l;
+    update keaktifan   set nim = n, nama = m where nim = l;
+    update bimbingan   set nim = n, nama = m where nim = l;
+  end if;
+  return true;
+end $$;
+-- dosen: hapus dari daftar akses (opsional juga dari daftar kelas). Nilai & riwayat bimbingan tetap tersimpan.
+create or replace function public.hapus_akses_mhs(p_nim text, p_roster boolean default false)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare n text := trim(coalesce(p_nim,''));
+begin
+  if not public.is_dosen() then raise exception 'Hanya dosen.'; end if;
+  delete from sesi_mhs where nim = n;
+  delete from gagal_masuk where nim = n;
+  delete from akses_mahasiswa where nim = n;
+  if p_roster then delete from mahasiswa where nim = n; end if;
+  return true;
+end $$;
+revoke execute on function public.ubah_akses_mhs(text,text,text,boolean), public.hapus_akses_mhs(text,boolean) from public, anon;
+grant execute on function public.ubah_akses_mhs(text,text,text,boolean), public.hapus_akses_mhs(text,boolean) to authenticated;
 
 notify pgrst, 'reload schema';
 

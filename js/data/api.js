@@ -68,7 +68,7 @@ const mapPeng = x => ({ id: x.id, judul: x.judul, isi: x.isi, kelasId: x.kelas_i
   ganti: x.ganti_tanggal ? { tanggal: x.ganti_tanggal, mulai: jam5(x.ganti_mulai), selesai: jam5(x.ganti_selesai), ruang: x.ganti_ruang || '' } : null });
 
 export const mapPos = x => ({ id: x.id, judul: x.judul, kategori: x.kategori || '', ringkas: x.ringkas || '', isi: x.isi || '', rumus: x.rumus || '',
-  gambar: x.gambar || 'lorenz', param: x.param || {}, gambar_url: x.gambar_url || '', terbit: x.terbit !== false, depan: x.tampil_depan !== false,
+  gambar: x.gambar || 'lorenz', param: x.param || {}, blok: Array.isArray(x.blok) ? x.blok : [], gambar_url: x.gambar_url || '', terbit: x.terbit !== false, depan: x.tampil_depan !== false,
   urutan: x.urutan || 0, dibuat: x.dibuat, diubah: x.diubah });
 const aman = async (p, fallback = []) => { try { const r = await p; if (r.error) { return { data: fallback, error: r.error }; } return { data: r.data ?? fallback }; } catch (e) { return { data: fallback, error: e }; } };
 

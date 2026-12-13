@@ -6,7 +6,8 @@ import { icon } from '../../lib/icons.js';
 import { today, fmtWaktu } from '../../lib/format.js';
 import { empty, panel, toast, gagal, openForm, openDialog, confirmDialog, notice, fieldHTML } from '../../lib/ui.js';
 import { pageHead, gantiTema, temaGelap } from '../../shell.js';
-import { semuaNIM, sudahDaftar, aksesChip, resetAkses, tambahNIM, unduhStatus, alamatPortal } from '../../components/akses.js';
+import { semuaNIM, resetAkses, tambahNIM, alamatPortal } from '../../components/akses.js';
+import { unduhCSV, bacaSheet } from '../../lib/files.js';
 
 let tab = 'profil', cari = '';
 export async function pengaturan(el, ctx) {
@@ -173,54 +174,139 @@ function formHibah(ctx, x = null) {
 }
 
 /* ---------- akses mahasiswa ---------- */
+let pilih = new Set();
 function akses(isi, ctx) {
-  const semua = semuaNIM(), sudah = semua.filter(x => sudahDaftar(x.nim)).length;
-  const q = cari.toLowerCase(), l = semua.filter(x => !q || (x.nim + ' ' + x.nama).toLowerCase().includes(q));
+  const lain = new Map(semuaNIM().map(x => [x.nim, x]));
+  const daftar = S.akses.map(a => ({ nim: a.nim, nama: a.nama, didaftar: a.didaftar, sumber: [...((lain.get(a.nim) || {}).sumber || [])].filter(s => s !== 'Kode') }))
+    .sort((a, b) => a.nim.localeCompare(b.nim));
+  const adaNim = new Set(daftar.map(x => x.nim)), belumIzin = [...lain.values()].filter(x => !adaNim.has(x.nim));
+  pilih = new Set([...pilih].filter(n => adaNim.has(n)));
+  const sudah = daftar.filter(x => x.didaftar).length;
+  const q = cari.toLowerCase(), l = daftar.filter(x => !q || (x.nim + ' ' + x.nama).toLowerCase().includes(q));
   const minta = (S.permintaanKode || []).filter(x => x.status === 'menunggu');
-  isi.innerHTML = `${minta.length ? panel(`Permintaan reset akses (${minta.length})`, `<div class="list">${minta.map(m => { const dikenal = semua.find(x => x.nim === m.nim);
+  isi.innerHTML = `${minta.length ? panel(`Permintaan bantuan akses (${minta.length})`, `<div class="list">${minta.map(m => { const dikenal = daftar.find(x => x.nim === m.nim);
       return `<div class="row"><div class="main-col"><div class="title">${esc(m.nama)} <span class="muted">${esc(m.nim)}</span></div>
-        <div class="sub"><span>${esc(m.kontak || 'Tanpa kontak')}</span><span>${fmtWaktu(m.dibuat)}</span>${dikenal ? `<span>Terdaftar${dikenal.nama && dikenal.nama.toLowerCase() !== String(m.nama).toLowerCase() ? ` sebagai ${esc(dikenal.nama)}` : ''}</span>` : '<span class="badge warn">NIM belum dikenal</span>'}</div></div>
-        <div class="side"><button class="btn sm" data-kirim="${esc(m.id)}">${icon('refresh')}Reset akses</button><button class="btn ghost sm" data-abaikan="${esc(m.id)}">Abaikan</button></div></div>`; }).join('')}</div>
-      <p class="small muted mt-12">Mahasiswa ini lupa kode pribadi dan kode pemulihannya. Periksa nama dan NIM, lalu reset agar ia bisa membuat kode baru.</p>`, { flush: false }) + '<div style="height:18px"></div>' : ''}
-    ${notice('Mahasiswa masuk dengan <b>NIM</b>. Saat masuk pertama, mereka membuat kode pribadi sendiri dan menerima <b>kode pemulihan</b> untuk mengatur ulang kode tanpa bantuan dosen. Kode tersimpan dalam bentuk terenkripsi, jadi dosen pun tidak bisa melihatnya. Jika ada yang memakai NIM orang lain lebih dulu, reset NIM itu lalu minta pemiliknya masuk lagi.')}
-    <div class="toolbar mt-16"><button class="btn ghost" data-tambah>${icon('plus')}Izinkan NIM lain</button><button class="btn ghost" data-unduh ${semua.length ? '' : 'disabled'}>${icon('download')}Unduh status</button>
-      <span class="small muted">${sudah} dari ${semua.length} mahasiswa sudah membuat kode</span>
+        <div class="sub"><span>${esc(m.kontak || 'Tanpa kontak')}</span><span>${fmtWaktu(m.dibuat)}</span>${dikenal ? `<span>Ada di daftar${dikenal.nama.toLowerCase() !== String(m.nama).toLowerCase() ? ` sebagai ${esc(dikenal.nama)}` : ''}</span>` : '<span class="badge warn">Belum ada di daftar</span>'}</div></div>
+        <div class="side"><button class="btn sm" data-kirim="${esc(m.id)}">${icon('refresh')}${dikenal ? 'Reset akses' : 'Izinkan'}</button><button class="btn ghost sm" data-abaikan="${esc(m.id)}">Abaikan</button></div></div>`; }).join('')}</div>
+      <p class="small muted mt-12">Periksa nama dan NIM. "Reset akses" menghapus kode lama agar mahasiswa bisa membuat kode baru. "Izinkan" menambahkan NIM ke daftar.</p>`) + '<div style="height:18px"></div>' : ''}
+    ${notice('Hanya mahasiswa di daftar ini yang bisa masuk portal. Mereka masuk dengan <b>NIM</b>, lalu membuat kode pribadi sendiri saat pertama masuk. Kode tersimpan terenkripsi, jadi dosen pun tidak bisa melihatnya.')}
+    <div class="toolbar mt-16"><button class="btn" data-unggah>${icon('upload')}Unggah daftar</button><button class="btn ghost" data-tambah>${icon('plus')}Tambah satu</button>
+      <button class="btn ghost" data-unduh ${daftar.length ? '' : 'disabled'}>${icon('download')}Unduh</button>
       <div class="search grow">${icon('search')}<input class="input" type="search" data-q value="${esc(cari)}" placeholder="Cari NIM atau nama" aria-label="Cari"></div></div>
-    <section class="panel">${l.length ? `<div class="table-wrap"><table class="data stack-sm"><thead><tr><th>NIM</th><th>Nama</th><th>Tercatat di</th><th>Akses portal</th><th></th></tr></thead><tbody>
-      ${l.map(x => { const lain = [...x.sumber].filter(s => s !== 'Kode'), manual = !lain.length; return `<tr><td data-l="NIM">${esc(x.nim)}</td><td data-l="Nama">${esc(x.nama || '—')}</td><td data-l="Tercatat di" class="small muted">${lain.join(', ') || 'Ditambahkan manual'}</td>
-        <td data-l="Akses">${aksesChip(x.nim)}</td>
-        <td class="no-print" style="text-align:right;white-space:nowrap">${sudahDaftar(x.nim) ? `<button class="btn subtle sm" data-reset="${esc(x.nim)}">Reset akses</button>` : ''}${manual ? `<button class="iconbtn" data-cabut="${esc(x.nim)}" aria-label="Hapus izin ${esc(x.nim)}">${icon('trash')}</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`
-      : empty({ ic: 'key', title: cari ? 'Tidak ada yang cocok' : 'Belum ada mahasiswa', text: 'Mahasiswa muncul di sini setelah ada di daftar kelas, keaktifan, nilai, atau bimbingan.' })}</section>`;
+    <div class="between small muted" style="margin:4px 2px 10px"><span>${daftar.length} mahasiswa di daftar, ${sudah} sudah membuat kode</span>
+      <span data-aksi-pilih ${pilih.size ? '' : 'hidden'}><b data-n-pilih>${pilih.size}</b> dipilih <button class="btn subtle sm" data-hapus-pilih>${icon('trash')}Hapus yang dipilih</button></span></div>
+    <section class="panel">${l.length ? `<div class="table-wrap"><table class="data stack-sm"><thead><tr><th style="width:36px"><input type="checkbox" data-semua aria-label="Pilih semua"${l.length && l.every(x => pilih.has(x.nim)) ? ' checked' : ''}></th><th>NIM</th><th>Nama</th><th>Tercatat di</th><th>Akses portal</th><th></th></tr></thead><tbody>
+      ${l.map(x => `<tr><td><input type="checkbox" data-pilih="${esc(x.nim)}" aria-label="Pilih ${esc(x.nama)}"${pilih.has(x.nim) ? ' checked' : ''}></td><td data-l="NIM">${esc(x.nim)}</td><td data-l="Nama">${esc(x.nama || '—')}</td>
+        <td data-l="Tercatat di" class="small muted">${x.sumber.join(', ') || '—'}</td><td data-l="Akses">${x.didaftar ? '<span class="badge ok">Sudah membuat kode</span>' : '<span class="badge plain">Belum masuk</span>'}</td>
+        <td class="no-print" style="text-align:right;white-space:nowrap"><button class="iconbtn" data-ubah="${esc(x.nim)}" aria-label="Ubah ${esc(x.nama)}">${icon('edit')}</button>${x.didaftar ? `<button class="btn subtle sm" data-reset="${esc(x.nim)}">Reset kode</button>` : ''}<button class="iconbtn" data-hapus="${esc(x.nim)}" aria-label="Hapus ${esc(x.nama)}">${icon('trash')}</button></td></tr>`).join('')}</tbody></table></div>`
+      : empty({ ic: 'users', title: cari ? 'Tidak ada yang cocok' : 'Daftar mahasiswa masih kosong', text: cari ? '' : 'Unggah daftar NIM dan nama dari Excel atau SIAKAD. Mahasiswa di daftar ini bisa langsung masuk portal.', action: cari ? '' : '<button class="btn mt-16" data-unggah>Unggah daftar</button>' })}</section>
+    ${belumIzin.length ? `<details class="mt-16"><summary class="small" style="cursor:pointer">${belumIzin.length} NIM tercatat di kelas, nilai, keaktifan, atau bimbingan tetapi belum ada di daftar akses</summary>
+      <div class="panel mt-12"><div class="panel-body"><p class="small muted">${belumIzin.slice(0, 40).map(x => `${esc(x.nim)} ${esc(x.nama || '')}`).join(', ')}${belumIzin.length > 40 ? ', …' : ''}</p>
+      <button class="btn ghost sm mt-12" data-izin-semua>${icon('plus')}Masukkan semuanya ke daftar</button></div></div></details>` : ''}`;
   const inp = isi.querySelector('[data-q]'); inp.oninput = () => { cari = inp.value; const p = inp.selectionStart; akses(isi, ctx); const n = isi.querySelector('[data-q]'); n.focus(); n.setSelectionRange(p, p); };
-  isi.querySelector('[data-unduh]').onclick = () => unduhStatus(semua);
+  const segar = () => { const ap = isi.querySelector('[data-aksi-pilih]'); ap.hidden = !pilih.size; isi.querySelector('[data-n-pilih]').textContent = pilih.size;
+    const sm = isi.querySelector('[data-semua]'); if (sm) sm.checked = l.length > 0 && l.every(x => pilih.has(x.nim)); };
+  isi.querySelectorAll('[data-pilih]').forEach(c => c.onchange = () => { c.checked ? pilih.add(c.dataset.pilih) : pilih.delete(c.dataset.pilih); segar(); });
+  const sm = isi.querySelector('[data-semua]'); if (sm) sm.onchange = () => { l.forEach(x => sm.checked ? pilih.add(x.nim) : pilih.delete(x.nim)); isi.querySelectorAll('[data-pilih]').forEach(c => { c.checked = sm.checked; }); segar(); };
+  isi.querySelectorAll('[data-unggah]').forEach(b => b.onclick = () => unggahDaftar(ctx));
+  isi.querySelector('[data-tambah]').onclick = () => formMhs(ctx);
+  isi.querySelector('[data-unduh]').onclick = () => unduhCSV(['NIM', 'Nama', 'Status', 'Alamat portal'], daftar.map(x => [x.nim, x.nama, x.didaftar ? 'Sudah membuat kode' : 'Belum masuk', alamatPortal()]), 'daftar-akses-mahasiswa');
+  isi.querySelectorAll('[data-ubah]').forEach(b => b.onclick = () => formMhs(ctx, daftar.find(x => x.nim === b.dataset.ubah)));
   isi.querySelectorAll('[data-reset]').forEach(b => b.onclick = () => resetAkses(b.dataset.reset, ctx));
-  isi.querySelectorAll('[data-cabut]').forEach(b => b.onclick = async () => { if (!await confirmDialog(`Hapus izin ${b.dataset.cabut}?`, { ok: 'Hapus izin', danger: true, detail: 'NIM ini tidak bisa lagi masuk portal. Data bimbingannya tidak terhapus.' })) return;
-    const r = await sb.from('akses_mahasiswa').delete().eq('nim', b.dataset.cabut).select('nim'); if (r.error) return gagal(r.error, 'Gagal menghapus.'); toast('Izin dihapus.'); ctx.reload(); });
-  isi.querySelectorAll('[data-kirim]').forEach(b => b.onclick = () => prosesPermintaan(minta.find(m => m.id === b.dataset.kirim), semua, ctx));
+  isi.querySelectorAll('[data-hapus]').forEach(b => b.onclick = () => hapusMhs([daftar.find(x => x.nim === b.dataset.hapus)], ctx));
+  isi.querySelector('[data-hapus-pilih]').onclick = () => hapusMhs(daftar.filter(x => pilih.has(x.nim)), ctx);
+  const iz = isi.querySelector('[data-izin-semua]'); if (iz) iz.onclick = () => tambahNIM(belumIzin.filter(x => x.nama).map(x => ({ nim: x.nim, nama: x.nama })), ctx);
+  isi.querySelectorAll('[data-kirim]').forEach(b => b.onclick = () => prosesPermintaan(minta.find(m => m.id === b.dataset.kirim), daftar, ctx));
   isi.querySelectorAll('[data-abaikan]').forEach(b => b.onclick = async () => {
     if (!await confirmDialog('Abaikan permintaan ini?', { ok: 'Abaikan', detail: 'Gunakan bila NIM atau nama tidak sesuai. Kode mahasiswa tidak berubah.' })) return;
     const r = await sb.from('permintaan_kode').update({ status: 'diabaikan', diproses: new Date().toISOString() }).eq('id', b.dataset.abaikan).select();
     if (r.error) return gagal(r.error, 'Gagal menyimpan.'); toast('Permintaan diabaikan.', 'info'); ctx.reload(); });
-  isi.querySelector('[data-tambah]').onclick = () => openForm({ title: 'Izinkan NIM lain', submit: 'Izinkan', drawer: false,
-    intro: 'Untuk mahasiswa yang belum ada di daftar kelas mana pun, misalnya mahasiswa bimbingan tugas akhir. Setelah diizinkan, ia bisa masuk dengan NIM dan membuat kode sendiri.',
-    fields: [{ name: 'nim', label: 'NIM', required: true }, { name: 'nama', label: 'Nama', required: true }],
-    validate: v => ({ nim: !/^[0-9A-Za-z.-]{4,20}$/.test(v.nim || '') && 'Isi NIM yang valid.', nama: !v.nama && 'Isi nama.' }),
-    onSubmit: async v => { if (!await tambahNIM([{ nim: v.nim.trim(), nama: v.nama.trim() }], ctx)) return false; } });
+}
+
+const NIM_OK = /^[0-9A-Za-z.\-]{4,20}$/;
+/** baris lembar kerja/teks → [{nim, nama}], dengan deteksi kolom NIM & Nama dari judul kolom */
+export function uraiDaftar(rows) {
+  const sel = v => typeof v === 'number' ? (Number.isInteger(v) ? String(v) : String(v)) : String(v ?? '').trim();
+  let iN = 0, iM = 1, mulai = 0;
+  const h = rows.findIndex(r => r.some(c => /^(nim|npm|nomor induk|no\.? induk)/i.test(sel(c))));
+  if (h >= 0 && h < 10) { const r = rows[h].map(sel); iN = r.findIndex(c => /^(nim|npm|nomor induk|no\.? induk)/i.test(c)); const m = r.findIndex(c => /nama/i.test(c)); iM = m >= 0 ? m : iN + 1; mulai = h + 1; }
+  const ok = [], salah = [], seen = new Set(), ganda = [];
+  rows.slice(mulai).forEach((r, i) => {
+    const nim = sel(r[iN]).replace(/\s+/g, ''), nama = sel(r[iM]).replace(/\s+/g, ' ');
+    if (!nim && !nama) return;
+    if (!NIM_OK.test(nim) || nama.length < 2) { salah.push({ baris: mulai + i + 1, nim, nama }); return; }
+    if (seen.has(nim)) { ganda.push(nim); return; } seen.add(nim); ok.push({ nim, nama });
+  });
+  return { ok, salah, ganda };
+}
+const teksKeBaris = t => String(t || '').split(/\r?\n/).filter(l => l.trim()).map(l => { const m = l.trim().match(/^([0-9A-Za-z.\-]+)[\t,;|]+\s*(.+)$/) || l.trim().match(/^([0-9A-Za-z.\-]+)\s+(.+)$/); return m ? [m[1], m[2].replace(/[\t,;|]+/g, ' ')] : [l]; });
+
+function unggahDaftar(ctx) {
+  let hasil = null;
+  const d = openForm({ title: 'Unggah daftar mahasiswa', submit: 'Simpan ke daftar', wide: true,
+    intro: 'Unggah berkas Excel/CSV dengan kolom <b>NIM</b> dan <b>Nama</b>, atau tempel dari SIAKAD (satu mahasiswa per baris: NIM lalu nama). NIM yang sudah ada tidak digandakan.',
+    fields: [{ name: 'file', label: 'Berkas Excel atau CSV', type: 'file', accept: '.xlsx,.xls,.csv', full: true, optional: true },
+      { name: 'teks', label: 'atau tempel daftar', type: 'textarea', rows: 8, full: true, optional: true, placeholder: 'NIM\tNama\n23102310004\tAngela Barbarra\n23102410033\tShanice Indira Vanessa' },
+      { name: 'perbarui', label: 'Perbarui nama bila NIM sudah ada tetapi namanya berbeda', type: 'checkbox', value: true, full: true },
+      { name: 'kelas', label: 'Masukkan juga ke daftar kelas', type: 'select', value: '', options: [['', 'Tidak'], ...S.kelas.filter(k => !k.arsip).map(k => [k.id, `${k.kode} ${k.nama}`])], full: true }],
+    onMount: dd => {
+      const f = dd.el.querySelector('form'), info = document.createElement('div'); info.className = 'mt-12'; info.dataset.ringkas = ''; f.querySelector('[data-f=teks]').after(info);
+      const tampil = () => { if (!hasil) { info.innerHTML = ''; return; }
+        const ada = new Map(S.akses.map(a => [a.nim, a.nama])), baru = hasil.ok.filter(x => !ada.has(x.nim)), beda = hasil.ok.filter(x => ada.has(x.nim) && ada.get(x.nim) !== x.nama);
+        info.innerHTML = notice(`<b>${hasil.ok.length} mahasiswa terbaca:</b> ${baru.length} baru, ${beda.length} beda nama, ${hasil.ok.length - baru.length - beda.length} sudah sama.${hasil.ganda.length ? ` ${hasil.ganda.length} NIM ganda diabaikan.` : ''}${hasil.salah.length ? `<br>${hasil.salah.length} baris dilewati karena NIM/nama tidak valid (baris ${hasil.salah.slice(0, 6).map(x => x.baris).join(', ')}${hasil.salah.length > 6 ? ', …' : ''}).` : ''}`, hasil.salah.length ? 'warn' : 'ok')
+          + (hasil.ok.length ? `<div class="table-wrap mt-12" style="max-height:220px;overflow:auto"><table class="data"><thead><tr><th>NIM</th><th>Nama</th><th></th></tr></thead><tbody>${hasil.ok.slice(0, 200).map(x => `<tr><td>${esc(x.nim)}</td><td>${esc(x.nama)}</td><td class="small muted">${!ada.has(x.nim) ? 'baru' : ada.get(x.nim) !== x.nama ? `sebelumnya: ${esc(ada.get(x.nim))}` : 'sama'}</td></tr>`).join('')}</tbody></table></div>` : ''); };
+      f.querySelector('[name=teks]').oninput = e => { hasil = e.target.value.trim() ? uraiDaftar(teksKeBaris(e.target.value)) : null; tampil(); };
+      f.querySelector('[name=file]').onchange = async e => { const fl = e.target.files[0]; if (!fl) return;
+        try { hasil = uraiDaftar(await bacaSheet(fl)); } catch (x) { hasil = null; gagal(x, 'Berkas tidak terbaca.'); } tampil(); };
+    },
+    validate: () => ({ teks: (!hasil || !hasil.ok.length) && 'Belum ada mahasiswa yang terbaca. Unggah berkas atau tempel daftar.' }),
+    onSubmit: async v => {
+      const ada = new Map(S.akses.map(a => [a.nim, a.nama])), baru = hasil.ok.filter(x => !ada.has(x.nim)), beda = v.perbarui ? hasil.ok.filter(x => ada.has(x.nim) && ada.get(x.nim) !== x.nama) : [];
+      if (baru.length) { const r = await sb.from('akses_mahasiswa').insert(baru).select('nim'); if (r.error) { gagal(r.error, 'Daftar gagal disimpan.'); return false; } }
+      for (const x of beda) { const r = await sb.from('akses_mahasiswa').update({ nama: x.nama }).eq('nim', x.nim).select('nim'); if (r.error) { gagal(r.error, 'Nama gagal diperbarui.'); return false; } }
+      let masukKelas = 0;
+      if (v.kelas) { const sudahDi = new Set(S.roster.filter(r => r.kelas_id === v.kelas).map(r => r.nim)), rs = hasil.ok.filter(x => !sudahDi.has(x.nim)).map(x => ({ kelas_id: v.kelas, nim: x.nim, nama: x.nama }));
+        if (rs.length) { const r = await sb.from('mahasiswa').insert(rs).select('id'); if (r.error) { gagal(r.error, 'Daftar kelas gagal diperbarui.'); return false; } masukKelas = rs.length; } }
+      toast(`${baru.length} ditambahkan${beda.length ? `, ${beda.length} nama diperbarui` : ''}${masukKelas ? `, ${masukKelas} masuk ke daftar kelas` : ''}.`); ctx.reload();
+    } });
+  return d;
+}
+function formMhs(ctx, x = null) {
+  openForm({ title: x ? 'Ubah data mahasiswa' : 'Tambah mahasiswa', submit: x ? 'Simpan perubahan' : 'Tambahkan', drawer: false,
+    fields: [{ name: 'nim', label: 'NIM', value: x ? x.nim : '', required: true }, { name: 'nama', label: 'Nama lengkap', value: x ? x.nama : '', required: true },
+      ...(x ? [{ name: 'semua', label: 'Perbarui juga NIM/nama ini di daftar kelas, nilai, keaktifan, dan bimbingan', type: 'checkbox', value: true, full: true }] : [])],
+    validate: v => ({ nim: !NIM_OK.test(v.nim || '') && 'Isi NIM yang valid (4–20 huruf/angka).', nama: (v.nama || '').length < 2 && 'Isi nama.',
+      _: !x && S.akses.some(a => a.nim === v.nim) ? `NIM ${v.nim} sudah ada di daftar.` : '' }),
+    onSubmit: async v => {
+      const r = x ? await sb.rpc('ubah_akses_mhs', { p_lama: x.nim, p_nim: v.nim, p_nama: v.nama, p_semua: !!v.semua })
+        : await sb.from('akses_mahasiswa').insert({ nim: v.nim, nama: v.nama }).select('nim');
+      if (r.error) { gagal(r.error, 'Gagal menyimpan.'); return false; }
+      toast(x ? 'Data mahasiswa diperbarui.' : 'Mahasiswa ditambahkan.'); ctx.reload(); } });
+}
+async function hapusMhs(list, ctx) {
+  list = list.filter(Boolean); if (!list.length) return;
+  const satu = list.length === 1, d = openDialog({ title: satu ? `Hapus ${list[0].nama}?` : `Hapus ${list.length} mahasiswa?`,
+    body: `<p>${satu ? `${esc(list[0].nim)} tidak akan bisa masuk portal lagi.` : 'Mahasiswa ini tidak akan bisa masuk portal lagi.'} Kode pribadinya ikut terhapus. Nilai dan riwayat bimbingan tetap tersimpan.</p>
+      <label class="check mt-16"><input type="checkbox" name="roster"> Keluarkan juga dari semua daftar kelas</label>`,
+    foot: `<button class="btn ghost" data-close>Batal</button><button class="btn danger" data-ya>Hapus</button>` });
+  d.el.querySelector('[data-ya]').onclick = async () => { const b = d.el.querySelector('[data-ya]'), roster = d.el.querySelector('[name=roster]').checked; b.disabled = true;
+    for (const x of list) { const r = await sb.rpc('hapus_akses_mhs', { p_nim: x.nim, p_roster: roster }); if (r.error) { b.disabled = false; return gagal(r.error, 'Gagal menghapus.'); } }
+    pilih.clear(); d.close(); toast(`${list.length} mahasiswa dihapus dari daftar.`); ctx.reload(); };
 }
 
 async function prosesPermintaan(m, semua, ctx) {
   if (!m) return;
   const dikenal = semua.find(x => x.nim === m.nim), nama = (dikenal && dikenal.nama) || m.nama;
   if (!dikenal) {
-    if (!await confirmDialog(`NIM ${m.nim} belum tercatat di kelas mana pun.`, { ok: 'Izinkan dan reset', detail: 'Pastikan pengirim memang mahasiswa Anda. NIM ini akan diizinkan masuk portal.' })) return;
+    if (!await confirmDialog(`NIM ${m.nim} belum ada di daftar akses.`, { ok: 'Izinkan', detail: 'Pastikan pengirim memang mahasiswa Anda. NIM ini akan ditambahkan ke daftar dan bisa langsung masuk portal.' })) return;
     if (!await tambahNIM([{ nim: m.nim, nama: m.nama }], { reload: async () => {} })) return;
-  }
+  } else
   if (!await resetAkses(m.nim, ctx, { tanya: false })) return;
   await sb.from('permintaan_kode').update({ status: 'selesai', diproses: new Date().toISOString() }).eq('id', m.id);
-  const pesan = `Halo ${String(nama).split(' ')[0]}, akses portal Ayomi Academic Anda sudah direset.\nBuka ${alamatPortal()}, masukkan NIM ${m.nim}, lalu buat kode pribadi baru. Simpan kode pemulihan yang muncul agar lain kali bisa mengatur ulang kode sendiri.`;
+  const pesan = `Halo ${String(nama).split(' ')[0]}, akses portal Ayomi Academic Anda sudah ${dikenal ? 'direset' : 'dibuka'}.\nBuka ${alamatPortal()}, masukkan NIM ${m.nim}, lalu buat kode pribadi baru. Simpan kode pemulihan yang muncul agar lain kali bisa mengatur ulang kode sendiri.`;
   const k = String(m.kontak || '').trim(), telp = k.replace(/[^\d+]/g, ''), email = /@/.test(k);
   const wa = !email && telp.length >= 9 ? 'https://wa.me/' + telp.replace(/^\+/, '').replace(/^0/, '62') + '?text=' + encodeURIComponent(pesan) : '';
-  const d = openDialog({ title: 'Akses direset',
+  const d = openDialog({ title: dikenal ? 'Akses direset' : 'NIM diizinkan',
     body: `<p><b>${esc(nama)}</b> (${esc(m.nim)}) sekarang bisa membuat kode baru. Beri tahu ia lewat pesan ini:</p>
       <div class="field mt-16"><label for="pesanKode">Pesan siap kirim</label><textarea id="pesanKode" rows="5" readonly>${esc(pesan)}</textarea></div>`,
     foot: `<button class="btn ghost" data-salin>${icon('copy')}Salin pesan</button>${wa ? `<a class="btn" href="${wa}" target="_blank" rel="noopener">Kirim lewat WhatsApp</a>` : email ? `<a class="btn" href="mailto:${encodeURIComponent(k)}?subject=${encodeURIComponent('Akses portal Ayomi Academic')}&body=${encodeURIComponent(pesan)}">Kirim lewat email</a>` : ''}<button class="btn ghost" data-close>Selesai</button>`,

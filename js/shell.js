@@ -170,7 +170,7 @@ export function alurMasuk(wadah, ctx, { pre = 'm_', selesai } = {}) {
       const v = f.nim.value.trim(); if (!/^[0-9A-Za-z.-]{4,20}$/.test(v)) return salahDi(f, 'nim', 'Isi NIM-mu.');
       let st; try { st = await statusMhs(v); } catch (x) { return gagal(x, 'Gagal memeriksa NIM.'); }
       nim = v; sapaan = st.sapaan || '';
-      if (st.status === 'tidak_dikenal') { salahDi(f, 'nim', 'NIM ini belum ada di daftar kelas mana pun.');
+      if (st.status === 'tidak_dikenal') { salahDi(f, 'nim', 'NIM ini belum ada di daftar mahasiswa.');
         f.querySelector('[data-f=nim] .err').insertAdjacentHTML('beforeend', ' <button type="button" class="linkbtn" data-minta>Minta akses ke dosen</button>');
         f.querySelector('[data-minta]').onclick = () => dialogMintaReset(v, 'akses'); return; }
       if (st.status === 'terkunci') return salahDi(f, 'nim', 'Terlalu banyak percobaan kode yang salah. Coba lagi 15 menit lagi.');
@@ -251,7 +251,7 @@ export function ikatKartuMasuk(root, ctx) {
 export function dialogMintaReset(nim = '', jenis = 'reset') {
   openForm({
     title: jenis === 'akses' ? 'Minta akses portal' : 'Minta reset kode', submit: 'Kirim permintaan', drawer: false,
-    intro: jenis === 'akses' ? 'NIM-mu belum ada di daftar kelas. Dosen akan memeriksa lalu mengizinkan NIM-mu, kemudian kamu bisa masuk dan membuat kode sendiri.'
+    intro: jenis === 'akses' ? 'NIM-mu belum ada di daftar mahasiswa. Dosen akan memeriksa lalu menambahkan NIM-mu, kemudian kamu bisa masuk dan membuat kode sendiri.'
       : 'Dosen akan mereset aksesmu. Setelah itu, masuk dengan NIM dan buat kode pribadi baru.',
     fields: [{ name: 'nim', label: 'NIM', value: nim, required: true },
       { name: 'nama', label: 'Nama lengkap', required: true },

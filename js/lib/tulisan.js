@@ -21,9 +21,18 @@ export async function renderTex(root) {
   const k = await muatKatex(); if (!k) return;
   el.forEach(e => { try { k.render(e.dataset.tex, e, { throwOnError: false, displayMode: e.dataset.display === '1', trust: false, maxSize: 20, maxExpand: 300, strict: 'ignore' }); e.dataset.texOk = '1'; } catch { /* biarkan teks mentah */ } });
 }
-// $...$ di dalam paragraf → rumus sebaris
-const sebaris = t => esc(t).replace(/\$([^$\n]{1,300})\$/g, (_, x) => texHTML(x.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")))
-  .replace(/\*\*([^*\n]{1,200})\*\*/g, '<b>$1</b>');
+// format sebaris: $rumus$, **tebal**, *miring*, `kode`, [teks](https://tautan)
+const unesc = t => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+function format(t) {
+  return esc(t)
+    .replace(/`([^`\n]{1,200})`/g, '<code>$1</code>')
+    .replace(/\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]{1,500})\)/g, (_, a, u) => `<a href="${esc(unesc(u))}" target="_blank" rel="noopener">${a}</a>`)
+    .replace(/\*\*([^*\n]{1,300})\*\*/g, '<b>$1</b>')
+    .replace(/(^|[^*\w])\*([^*\n]{1,300})\*(?!\w)/g, '$1<i>$2</i>');
+}
+export function sebaris(t) {
+  return String(t || '').split(/(\$[^$\n]{1,300}\$)/g).map(seg => /^\$[^$\n]+\$$/.test(seg) ? texHTML(seg.slice(1, -1)) : format(seg)).join('');
+}
 /** teks isi tulisan → HTML aman */
 export function isiHTML(teks) {
   return String(teks || '').replace(/\r/g, '').split(/\n\s*\n/).map(p => p.trim()).filter(Boolean).map(p => {

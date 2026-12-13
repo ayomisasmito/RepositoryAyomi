@@ -15,7 +15,8 @@ export function semuaNIM() {
 }
 // Status akses: mahasiswa membuat kode sendiri saat masuk pertama. Dosen hanya melihat sudah/belum.
 export const sudahDaftar = nim => { const a = S.akses.find(x => x.nim === nim); return !!(a && a.didaftar); };
-export const aksesChip = nim => sudahDaftar(nim) ? '<span class="badge ok">Sudah membuat kode</span>' : '<span class="badge plain">Belum masuk</span>';
+export const diDaftar = nim => S.akses.some(x => x.nim === nim);
+export const aksesChip = nim => !diDaftar(nim) ? '<span class="badge warn">Belum di daftar akses</span>' : sudahDaftar(nim) ? '<span class="badge ok">Sudah membuat kode</span>' : '<span class="badge plain">Belum masuk</span>';
 export async function resetAkses(nim, ctx, { tanya = true } = {}) {
   if (tanya && !await confirmDialog(`Reset akses ${nim}?`, { ok: 'Reset akses', detail: 'Kode pribadi dan kode pemulihannya dihapus, dan semua sesi masuknya berakhir. Mahasiswa lalu membuat kode baru dengan memasukkan NIM. Nilai, keaktifan, dan bimbingan tidak terhapus.' })) return false;
   const r = await sb.rpc('reset_akses_mhs', { p_nim: nim });
@@ -51,7 +52,7 @@ export function formRoster(ctx, kelasId) {
     title: `Daftar mahasiswa ${k.kode}`, submit: 'Simpan daftar', wide: true,
     intro: 'Tempel dari Excel atau SIAKAD: satu mahasiswa per baris, NIM lalu nama. Mahasiswa yang sudah ada tidak digandakan.',
     fields: [{ name: 'teks', label: 'Daftar mahasiswa', type: 'textarea', rows: 10, full: true, placeholder: '23102310004\tAngela Barbarra\n23102410033\tShanice Indira Vanessa',
-      hint: 'Mahasiswa di daftar ini bisa langsung masuk portal dengan NIM dan membuat kode pribadinya sendiri.' }],
+      hint: 'Mahasiswa di daftar ini otomatis masuk daftar akses, jadi bisa langsung masuk portal dengan NIM.' }],
     onMount: d => { const t = d.el.querySelector('[name=teks]'), h = document.createElement('p'); h.className = 'small muted mt-8'; t.after(h);
       t.oninput = () => { const r = uraiRoster(t.value); h.textContent = r.rows.length ? `${r.rows.length} mahasiswa terbaca${r.dup.length ? `, ${r.dup.length} NIM ganda diabaikan` : ''}.` : ''; }; },
     validate: v => ({ teks: !uraiRoster(v.teks).rows.length && 'Tidak ada baris yang terbaca. Format: NIM lalu nama.' }),
@@ -59,6 +60,8 @@ export function formRoster(ctx, kelasId) {
       const { rows } = uraiRoster(v.teks), ada = new Set(S.roster.filter(r => r.kelas_id === kelasId).map(r => r.nim));
       const baru = rows.filter(r => !ada.has(r.nim)).map(r => ({ kelas_id: kelasId, nim: r.nim, nama: r.nama }));
       if (baru.length) { const r = await sb.from('mahasiswa').insert(baru).select(); if (r.error) { gagal(r.error, 'Daftar gagal disimpan.'); return false; } }
+      const aksesBaru = rows.filter(r => !S.akses.some(a => a.nim === r.nim));
+      if (aksesBaru.length) { const r = await sb.from('akses_mahasiswa').upsert(aksesBaru.map(x => ({ nim: x.nim, nama: x.nama })), { onConflict: 'nim', ignoreDuplicates: true }).select('nim'); if (r.error) { gagal(r.error, 'Daftar akses gagal diperbarui.'); return false; } }
       toast(`${baru.length} mahasiswa ditambahkan${rows.length - baru.length ? `, ${rows.length - baru.length} sudah ada` : ''}.`);
       await ctx.reload();
     }
