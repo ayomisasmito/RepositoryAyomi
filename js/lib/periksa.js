@@ -1,6 +1,7 @@
 // Mesin pemeriksaan jejak AI pada teks tugas. Murni (tanpa DOM), sehingga mudah diuji.
-// Prinsip: mencari bukti yang bisa ditelusuri, bukan menebak "persentase AI".
-// Tingkat temuan: kuat (jejak langsung), sedang (perlu ditanyakan), lemah (petunjuk gaya; tidak mengubah status).
+// Prinsip: kesimpulan hanya berasal dari bukti yang bisa ditelusuri. Skor pola AI (pola.js) ditampilkan terpisah dan tidak mengubahnya.
+// Tingkat temuan: kuat (jejak langsung), sedang (perlu ditanyakan), lemah (tidak mengubah status).
+import { hitungKata, kalimatDari, rapikanBaris, skorPola } from './pola.js';
 
 export const TINGKAT = { kuat: ['Jejak langsung', 'bad'], sedang: ['Perlu ditanyakan', 'warn'], lemah: ['Petunjuk lemah', ''] };
 
@@ -21,14 +22,10 @@ const POLA = [
   ['sedang', 'Isian templat yang belum diganti', 'Tanda kurung siku ini tampak seperti bagian templat yang lupa diisi.', [
     /\[(?:nama|judul|masukkan|isi|sebutkan|tanggal|tahun|sumber|insert|your|name|title|date|source)\b[^\]\n]{0,60}\]/gi]]
 ];
-const FRASA = ['penting untuk dicatat', 'penting untuk diingat', 'secara keseluruhan', 'memainkan peran penting', 'memegang peranan penting', 'peran krusial', 'di era digital',
-  'bukan sekadar', 'lebih dari sekadar', 'seiring dengan perkembangan', 'dalam konteks ini', 'dapat disimpulkan bahwa', 'secara komprehensif', 'secara holistik', 'membuka peluang',
-  'it is important to note', 'plays a crucial role', 'plays a vital role', 'in conclusion', 'delve into', 'underscores the', 'multifaceted', 'rich tapestry', 'ever-evolving'];
 const BUKAN_NAMA = new Set(('januari februari maret april mei juni juli agustus september oktober november desember january february march may june july august october december ' +
   'tahun pada sejak hingga sampai antara dalam gambar tabel bab persamaan lampiran semester periode akses diakses covid in since table figure undang uu nomor no pasal revisi edisi').split(' '));
 
 const potong = (t, i, n = 0, r = 70) => (i > r ? '…' : '') + t.slice(Math.max(0, i - r), i + n + r).replace(/\s+/g, ' ').trim() + (i + n + r < t.length ? '…' : '');
-export const hitungKata = t => (t.match(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*/gu) || []).length;
 
 /** pisahkan isi dan daftar pustaka (judul daftar pustaka terakhir yang berdiri sendiri di satu baris) */
 export function pisahPustaka(teks) {
@@ -76,17 +73,6 @@ export function ambilDoi(teks) {
   return [...out.values()];
 }
 
-const kalimatDari = t => t.replace(/\b(dkk|et al|hlm|hal|dll|dsb|dr|prof|no|vol|pp|p)\./gi, '$1').split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(s => hitungKata(s) >= 4);
-
-function temuanGaya(isi) {
-  const kata = hitungKata(isi), kal = kalimatDari(isi), out = [];
-  if (kata < 300 || kal.length < 12) return out;
-  const n = kal.map(hitungKata), mean = n.reduce((a, b) => a + b, 0) / n.length, cv = Math.sqrt(n.reduce((a, b) => a + (b - mean) ** 2, 0) / n.length) / mean;
-  if (cv < 0.33) out.push({ tingkat: 'lemah', judul: 'Panjang kalimat sangat seragam', uraian: `Rata-rata ${mean.toFixed(0)} kata per kalimat dengan variasi kecil. Penulis yang rapi juga bisa menulis seperti ini.`, kutipan: [] });
-  const low = isi.toLowerCase(), kena = FRASA.map(f => [f, low.split(f).length - 1]).filter(x => x[1]), total = kena.reduce((a, x) => a + x[1], 0);
-  if (total >= 4 && total / kata * 1000 >= 4) out.push({ tingkat: 'lemah', judul: 'Banyak frasa umum yang sering dipakai AI', uraian: `${total} kemunculan dalam ${kata} kata. Frasa ini juga lazim dalam tulisan akademik biasa.`, kutipan: kena.map(([f, c]) => c > 1 ? `${f} (${c}×)` : f) });
-  return out;
-}
 function temuanBerkas(meta, kata) {
   const out = []; if (!meta) return out;
   const pembuat = [meta.aplikasi, meta.pembuat, meta.keterangan].join(' ');
@@ -120,9 +106,9 @@ export function analisis({ teks, tautan = [], meta = null, markdown = false }) {
   const sitasi = ambilSitasi(isi);
   if (pustaka) { const y = sitasiYatim(isi, pustaka);
     if (y.length) temuan.push({ tingkat: 'sedang', judul: 'Sitasi tidak ada di daftar pustaka', uraian: 'Bisa karena sumbernya karangan, bisa juga karena lupa dicantumkan atau penulisan namanya berbeda.', kutipan: y.map(x => `${x.label}: ${x.konteks}`) }); }
-  temuan.push(...temuanBerkas(meta, hitungKata(teks)), ...temuanGaya(isi));
+  temuan.push(...temuanBerkas(meta, hitungKata(teks)));
   temuan.forEach((t, i) => { t.id = 't' + i; t.abai = false; });
-  return { kata, temuan, doi: ambilDoi(teks), jumlahSitasi: sitasi.length, adaPustaka: !!pustaka, pertanyaan: susunPertanyaan(isi, sitasi) };
+  return { kata, temuan, doi: ambilDoi(teks), jumlahSitasi: sitasi.length, adaPustaka: !!pustaka, pertanyaan: susunPertanyaan(rapikanBaris(isi), sitasi), pola: skorPola(isi) };
 }
 
 /* ---------- pemeriksaan DOI (hanya nomor DOI yang dikirim) ---------- */
@@ -161,5 +147,5 @@ export async function periksaDoi(list, ambil = fetch) {
 
 export function status(temuan) {
   const a = temuan.filter(t => !t.abai);
-  return a.some(t => t.tingkat === 'kuat') ? ['Ada jejak langsung', 'bad'] : a.some(t => t.tingkat === 'sedang') ? ['Perlu ditanyakan', 'warn'] : ['Tidak ada jejak', 'plain'];
+  return a.some(t => t.tingkat === 'kuat') ? ['Ada jejak langsung', 'bad'] : a.some(t => t.tingkat === 'sedang') ? ['Perlu ditanyakan', 'warn'] : ['Tidak ada bukti langsung', 'plain'];
 }

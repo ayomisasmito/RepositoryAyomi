@@ -27,7 +27,7 @@ async function proses(x, baca, daring) {
 export async function periksa(el) {
   const daring = store.get('ayomi.periksa.doi', true);
   el.innerHTML = pageHead('Periksa AI', 'Cari jejak penggunaan AI pada tugas mahasiswa.') + `
-    ${notice('Hasil di sini adalah <b>bahan untuk bertanya, bukan bukti pelanggaran</b>. Tugas tanpa temuan juga belum tentu bebas AI. Bicarakan dengan mahasiswa sebelum mengambil keputusan.', 'warn')}
+    ${notice('Hasil di sini adalah <b>bahan untuk bertanya, bukan bukti pelanggaran</b>. Skor pola AI mengukur kemiripan gaya tulisan dan bisa keliru. Tugas tanpa temuan juga belum tentu bebas AI. Bicarakan dengan mahasiswa sebelum mengambil keputusan.', 'warn')}
     <section class="panel mt-16"><div class="panel-body"><div class="grid cols-2">
       <label class="jatuh" data-jatuh>${icon('upload')}<b>Pilih atau seret berkas tugas</b><span class="small muted">.docx, .pdf, .txt, atau .md. Bisa banyak sekaligus, maksimal 25 MB per berkas. Berkas .docx memberi informasi paling lengkap.</span>
         <input type="file" class="sr-only" data-berkas multiple accept=".docx,.pdf,.txt,.md"></label>
@@ -60,9 +60,9 @@ export async function periksa(el) {
     if (b.dataset.lihat) { buka = b.dataset.lihat; gambar(); rinci.scrollIntoView({ behavior: 'smooth' }); }
     else if (b.dataset.buang) { daftar = daftar.filter(x => x.id !== b.dataset.buang); gambar(); }
     else if (b.hasAttribute('data-kosong')) { if (await confirmDialog('Kosongkan semua hasil pemeriksaan?', { ok: 'Kosongkan', danger: true })) { daftar = []; gambar(); } }
-    else if (b.hasAttribute('data-csv')) unduhCSV(['Berkas', 'Mahasiswa', 'Kesimpulan', 'Kata', 'Temuan', 'Diabaikan dosen'], daftar.map(x => x.hasil
-      ? [x.nama, x.siapa, status(x.hasil.temuan)[0], x.hasil.kata, x.hasil.temuan.filter(t => !t.abai).map(t => `${t.judul} [${TINGKAT[t.tingkat][0]}]`).join('; '), x.hasil.temuan.filter(t => t.abai).map(t => t.judul).join('; ')]
-      : [x.nama, x.siapa, x.galat || 'Belum selesai', '', '', '']), `periksa-ai-${today()}`);
+    else if (b.hasAttribute('data-csv')) unduhCSV(['Berkas', 'Mahasiswa', 'Kesimpulan', 'Skor pola AI (%)', 'Kata', 'Temuan', 'Diabaikan dosen'], daftar.map(x => x.hasil
+      ? [x.nama, x.siapa, status(x.hasil.temuan)[0], x.hasil.pola.persen ?? '', x.hasil.kata, x.hasil.temuan.filter(t => !t.abai).map(t => `${t.judul} [${TINGKAT[t.tingkat][0]}]`).join('; '), x.hasil.temuan.filter(t => t.abai).map(t => t.judul).join('; ')]
+      : [x.nama, x.siapa, x.galat || 'Belum selesai', '', '', '', '']), `periksa-ai-${today()}`);
   };
   rinci.onclick = async e => {
     const x = daftar.find(d => d.id === buka), a = e.target.closest('[data-abai]'), s = e.target.closest('[data-salin]');
@@ -75,11 +75,23 @@ export async function periksa(el) {
 function tampilDaftar(box) {
   if (!daftar.length) { box.innerHTML = `<section class="panel">${empty({ ic: 'file', title: 'Belum ada tugas yang diperiksa' })}</section>`; return; }
   box.innerHTML = `<section class="panel"><div class="panel-head"><h3>Hasil (${daftar.length})</h3><div class="hstack"><button class="btn ghost sm" data-csv>${icon('download')}Ekspor CSV</button><button class="btn subtle sm" data-kosong>Kosongkan</button></div></div>
-    <div class="table-wrap"><table class="data stack-sm"><thead><tr><th>Tugas</th><th>Kesimpulan</th><th class="num">Kata</th><th></th></tr></thead><tbody>${daftar.map(x => {
+    <div class="table-wrap"><table class="data stack-sm"><thead><tr><th>Tugas</th><th>Kesimpulan</th><th class="num">Pola AI</th><th class="num">Kata</th><th></th></tr></thead><tbody>${daftar.map(x => {
       const [l, c] = x.hasil ? status(x.hasil.temuan) : x.fase === 'galat' ? ['Gagal dibaca', 'bad'] : ['Membaca…', 'info'];
       return `<tr><td data-l="Tugas"><b style="overflow-wrap:anywhere">${esc(x.nama)}</b>${x.siapa ? `<div class="small muted">${esc(x.siapa)}</div>` : ''}${x.galat ? `<div class="small" style="color:var(--bad)">${esc(x.galat)}</div>` : ''}</td>
-        <td data-l="Kesimpulan"><span class="badge ${c}">${l}</span>${x.fase === 'doi' ? '<div class="small muted">Memeriksa DOI…</div>' : ''}</td><td data-l="Kata" class="num">${x.hasil ? x.hasil.kata.toLocaleString('id-ID') : '—'}</td>
+        <td data-l="Kesimpulan"><span class="badge ${c}">${l}</span>${x.fase === 'doi' ? '<div class="small muted">Memeriksa DOI…</div>' : ''}</td><td data-l="Pola AI" class="num">${x.hasil?.pola.persen != null ? `<b>${x.hasil.pola.persen}%</b>` : '—'}</td><td data-l="Kata" class="num">${x.hasil ? x.hasil.kata.toLocaleString('id-ID') : '—'}</td>
         <td style="text-align:right;white-space:nowrap">${x.hasil ? `<button class="btn ghost sm" data-lihat="${x.id}"${x.id === buka ? ' aria-current="true"' : ''}>Lihat</button>` : ''}<button class="iconbtn" data-buang="${x.id}" aria-label="Hapus ${esc(x.nama)} dari hasil">${icon('x')}</button></td></tr>`; }).join('')}</tbody></table></div></section>`;
+}
+
+const POLA_KET = { tinggi: ['Kemiripan tinggi', 'Gaya tulisan ini sangat mirip teks AI. Tanyakan proses penulisannya.'], sedang: ['Kemiripan sedang', 'Ada pola yang mirip teks AI, tetapi tulisan manusia yang formal juga bisa berada di rentang ini.'], rendah: ['Kemiripan rendah', 'Sedikit pola khas AI. Teks AI yang bergaya santai atau sudah diubah juga bisa mendapat skor rendah.'] };
+function panelPola(p) {
+  if (p.persen == null) return panel('Skor pola AI', `<p class="small muted">${esc(p.alasan)}</p>`);
+  const [l, k] = POLA_KET[p.tingkat];
+  return panel('Skor pola AI', `<div class="skor ${p.tingkat}"><span class="bignum">${p.persen}%</span><div><b>${l}</b><p class="small muted">${k}</p></div></div>
+      <div class="meter ${p.tingkat}" role="img" aria-label="Skor ${p.persen} dari 100"><i style="width:${p.persen}%"></i></div>
+      <div class="faktor">${p.faktor.map(f => `<div><div class="between"><b>${esc(f.nama)}</b><span class="small muted">${Math.round(f.nilai * f.bobot)} dari ${f.bobot}</span></div><div class="small muted">${esc(f.ket)}</div></div>`).join('')}</div>
+      <details class="mt-16"><summary><b>Lihat tanda per kalimat</b> <span class="small muted">${p.ditandai} dari ${p.kalimat.length} kalimat</span></summary>
+        <div class="teks-pola">${p.kalimat.map(s => `${s.baru ? '<br>' : ''}${s.kena ? `<mark title="${esc(s.alasan.join(', '))}">${esc(s.teks)}</mark><small class="muted"> (${esc(s.alasan.join(', '))})</small>` : esc(s.teks)}`).join(' ')}</div></details>
+      <p class="small muted mt-16">Angka ini adalah kemiripan gaya, bukan peluang tugas dibuat AI, dan tidak mengubah kesimpulan. Saat diuji pada 152 tulisan manusia (abstrak jurnal dan Wikipedia), 7% mendapat skor 35–59% dan tidak ada yang mencapai 60%. Skor belum diuji pada tugas mahasiswa.</p>`);
 }
 
 const DOI_LABEL = { belum: ['Belum diperiksa', ''], ada: ['Terdaftar', 'ok'], beda: ['Judul tidak cocok', 'warn'], 'tidak-ada': ['Tidak terdaftar', 'warn'], gagal: ['Gagal diperiksa', ''] };
@@ -90,7 +102,8 @@ function tampilRinci(box) {
       <button class="btn subtle sm" data-abai="${t.id}">${t.abai ? 'Pakai lagi' : 'Abaikan'}</button></div>
       ${t.abai ? '' : `<p class="small muted mt-8">${esc(t.uraian)}</p>${t.kutipan.length ? `<ul>${t.kutipan.slice(0, 8).map(k => `<li>${esc(k)}</li>`).join('')}${t.kutipan.length > 8 ? `<li class="muted">dan ${t.kutipan.length - 8} lainnya</li>` : ''}</ul>` : ''}`}</div>`; }).join('');
   box.innerHTML = `<h2 style="overflow-wrap:anywhere">${esc(x.nama)}</h2><div class="grid main-side mt-16" style="align-items:start"><div class="stack">
-      ${panel('Temuan', temuan || empty({ ic: 'search', title: 'Tidak ada jejak yang ditemukan', text: 'Ini tidak membuktikan tugas ditulis tanpa AI.' }), { flush: true })}
+      ${panelPola(h.pola)}
+      ${panel('Temuan', temuan || empty({ ic: 'search', title: 'Tidak ada bukti langsung', text: 'Ini tidak membuktikan tugas ditulis tanpa AI.' }), { flush: true })}
       ${h.pertanyaan.length ? panel('Pertanyaan untuk mahasiswa', `<ol class="tanya">${h.pertanyaan.map(q => `<li>${esc(q)}</li>`).join('')}</ol>`, { actions: `<button class="btn subtle sm" data-salin>${icon('copy')}Salin</button>` }) : ''}</div>
     <div class="stack">${panel('Rujukan', `<p class="small muted">${h.jumlahSitasi} sitasi nama dan tahun. ${h.adaPustaka ? 'Daftar pustaka ditemukan.' : 'Daftar pustaka tidak ditemukan, jadi sitasi tidak dicocokkan.'}</p>
         ${h.doi.map(d => { const [l, c] = d.status === 'ada' && !d.judul ? ['Terdaftar, judul tidak dicek', ''] : DOI_LABEL[d.status]; return `<div class="doi"><a class="small" href="https://doi.org/${esc(encodeURI(d.doi))}" target="_blank" rel="noopener">${esc(d.doi)}</a><span class="badge ${c}">${l}</span></div>`; }).join('') || '<p class="small muted mt-8">Tidak ada DOI.</p>'}`)}

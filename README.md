@@ -67,8 +67,11 @@ tabel keaktifan dan nilai secara langsung (memang disengaja demi privasi).
 
 - Dasbor → **Periksa AI**: pilih banyak berkas (.docx, .pdf, .txt, .md) atau tempel teks. Tidak perlu migrasi database.
 - Yang dicari: sisa balasan chatbot, tautan bertanda alat AI, sisa Markdown, sitasi yang tidak ada di daftar pustaka,
-  DOI yang tidak terdaftar atau judulnya berbeda, dan waktu penyuntingan Word. Gaya bahasa hanya petunjuk lemah.
-- Tidak ada skor persentase karena tidak bisa diandalkan. Hasil adalah bahan bertanya, bukan bukti pelanggaran.
+  DOI yang tidak terdaftar atau judulnya berbeda, dan waktu penyuntingan Word.
+- **Skor pola AI (0–100%)** mengukur kemiripan gaya dengan teks AI (`js/lib/pola.js`), bukan peluang tugas dibuat AI, dan tidak
+  mengubah kesimpulan. Khusus bahasa Indonesia, minimal 150 kata. Uji pada 152 tulisan manusia sebelum 2022 (abstrak jurnal,
+  Wikipedia): 7% mendapat 35–59%, tidak ada yang mencapai 60%. Belum diuji pada tugas mahasiswa.
+- Hasil adalah bahan bertanya, bukan bukti pelanggaran.
 - Berkas dibaca di peramban dan tidak diunggah. Hasil hilang saat halaman dimuat ulang; gunakan Ekspor CSV.
   Bila pemeriksaan DOI aktif, hanya nomor DOI yang dikirim ke doi.org dan Crossref.
 - Nama mahasiswa dikenali bila nama berkas memuat NIM.
