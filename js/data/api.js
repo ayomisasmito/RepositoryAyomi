@@ -10,9 +10,9 @@ export const S = {
   kelas: [], slot: [], aktivitas: [], berkas: [], pengumuman: [], kosong: [], nilaiKelas: [],
   profil: null, publikasi: [], pos: [], hibah: [],
   // khusus dosen
-  isDosen: false, bimbingan: [], keaktifan: [], roster: [], akses: [], nilai: [], permintaanKode: [],
+  isDosen: false, bimbingan: [], keaktifan: [], roster: [], akses: [], nilai: [], nilaiTugas: [], permintaanKode: [],   // nilaiTugas null = migrasi v8 belum dijalankan
   // mahasiswa yang masuk (NIM + kode)
-  mhs: null, mhsData: { nilai: [], keaktifan: [], bimbingan: [] },
+  mhs: null, mhsData: { nilai: [], nilaiTugas: [], keaktifan: [], bimbingan: [] },
   loaded: false, err: null, migrasiV7: true
 };
 
@@ -107,7 +107,7 @@ export async function muatPublik() {
 
 export async function muatDosen() {
   if (!S.isDosen) return;
-  const [b, k, r, ak, n, av, pk, hb, ps] = await Promise.all([
+  const [b, k, r, ak, n, av, pk, hb, ps, nt] = await Promise.all([
     aman(sb.from('bimbingan').select('*').order('tanggal').order('jam_mulai')),
     aman(sb.from('keaktifan').select('*').order('created_at', { ascending: false })),
     aman(sb.from('mahasiswa').select('*').order('nim')),
@@ -116,8 +116,10 @@ export async function muatDosen() {
     aman(sb.from('aktivitas').select('*')),
     aman(sb.from('permintaan_kode').select('*').order('dibuat', { ascending: false })),
     aman(sb.from('hibah').select('*').order('tahun', { ascending: false }).order('urutan')),
-    aman(sb.from('pos_matematika').select('*').order('urutan').order('dibuat', { ascending: false }))
+    aman(sb.from('pos_matematika').select('*').order('urutan').order('dibuat', { ascending: false })),
+    aman(sb.from('nilai_tugas').select('*').order('created_at', { ascending: false }))
   ]);
+  S.nilaiTugas = !nt.error ? nt.data : /PGRST205|42P01/.test(nt.error.code || '') ? null : [];
   if (!hb.error) S.hibah = hb.data;
   if (!ps.error) S.pos = ps.data.map(mapPos);
   if (!av.error) S.aktivitas = av.data.map(mapAkt);
@@ -136,7 +138,7 @@ export async function masukDosen(sandi) {
   const { error } = await sb.auth.signInWithPassword({ email: KONFIG.email, password: sandi });
   if (error) throw error; S.isDosen = true; await muatDosen();
 }
-export async function keluarDosen() { await sb.auth.signOut(); S.isDosen = false; S.bimbingan = []; S.keaktifan = []; S.roster = []; S.akses = []; S.nilai = []; S.permintaanKode = []; }
+export async function keluarDosen() { await sb.auth.signOut(); S.isDosen = false; S.bimbingan = []; S.keaktifan = []; S.roster = []; S.akses = []; S.nilai = []; S.nilaiTugas = []; S.permintaanKode = []; }
 
 /* ---------- sesi mahasiswa (NIM + kode pribadi) ---------- */
 const KEY = 'ayomi.mhs';
@@ -191,16 +193,16 @@ export async function mintaKodeBaru(nim, nama, kontak) {
 }
 export function keluarMhs() {
   if (S.mhs && S.mhs.kode && S.mhs.kode.length >= 40) sb.rpc('mhs_keluar', { p_nim: S.mhs.nim, p_token: S.mhs.kode }).then(() => {}, () => {});
-  S.mhs = null; S.mhsData = { nilai: [], keaktifan: [], bimbingan: [] }; store.del(KEY); store.sdel(KEY);
+  S.mhs = null; S.mhsData = { nilai: [], nilaiTugas: [], keaktifan: [], bimbingan: [] }; store.del(KEY); store.sdel(KEY);
 }
 export const argMhs = () => ({ p_nim: S.mhs.nim, p_kode: S.mhs.kode });
 export async function muatMhs() {
   if (!S.mhs) return;
-  const [n, k, b] = await Promise.all([
+  const [n, k, b, t] = await Promise.all([
     aman(sb.rpc('mhs_nilai', argMhs())), aman(sb.rpc('mhs_keaktifan', argMhs())),
-    aman(sb.rpc('mhs_bimbingan', argMhs()))
+    aman(sb.rpc('mhs_bimbingan', argMhs())), aman(sb.rpc('mhs_nilai_tugas', argMhs()))
   ]);
-  S.mhsData = { nilai: n.data, keaktifan: k.data, bimbingan: b.data.map(mapBimbingan) };
+  S.mhsData = { nilai: n.data, nilaiTugas: t.data, keaktifan: k.data, bimbingan: b.data.map(mapBimbingan) };
 }
 export const kelasSaya = () => {
   const akt = kelasAktif();

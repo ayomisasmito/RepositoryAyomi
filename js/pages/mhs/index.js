@@ -168,9 +168,11 @@ export async function tugas(el, ctx) {
 
 /* ---------- Nilai ---------- */
 export async function nilai(el, ctx) {
-  el.innerHTML = pageHead('Nilai', 'Nilai akhir yang sudah diterbitkan dosen, beserta statistik kelas tanpa identitas.');
+  el.innerHTML = pageHead('Nilai', 'Nilai tugas dan nilai akhir yang sudah diterbitkan dosen.');
   if (!S.mhs) { el.insertAdjacentHTML('beforeend', kartuMasukMhs('Masuk untuk melihat nilaimu', 'Nilai hanya bisa dibuka pemiliknya. Masukkan NIM, lalu kode pribadimu.')); ikatKartuMasuk(el, ctx); return; }
-  const rows = S.mhsData.nilai;
+  const rows = S.mhsData.nilai, tugas = S.mhsData.nilaiTugas;
+  if (tugas.length) el.insertAdjacentHTML('beforeend', `<section class="panel" style="margin-bottom:18px"><div class="panel-head"><h3>Nilai tugas</h3></div><div class="table-wrap"><table class="data stack-sm"><thead><tr><th>Tugas</th><th>Mata kuliah</th><th class="num">Nilai</th></tr></thead><tbody>${tugas.map(t => `<tr><td data-l="Tugas"><b>${esc(t.judul)}</b></td><td data-l="Mata kuliah">${esc(namaKelas(t.kelas_id))}</td><td data-l="Nilai" class="num"><b>${nf(+t.nilai)}</b></td></tr>`).join('')}</tbody></table></div></section>`);
+  if (!rows.length && tugas.length) return;
   if (!rows.length) { el.insertAdjacentHTML('beforeend', `<section class="panel">${empty({ ic: 'award', title: 'Belum ada nilai yang diterbitkan', text: 'Nilai akan tampil di sini setelah dosen menerbitkannya.' })}</section>`); return; }
   el.insertAdjacentHTML('beforeend', `<div class="stack" data-cards>${rows.map(r => `<section class="panel" data-k="${r.kelas_id}">${skeleton(2)}</section>`).join('')}</div>`);
   for (const r of rows) {

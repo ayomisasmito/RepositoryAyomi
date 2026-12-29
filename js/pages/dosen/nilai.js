@@ -6,6 +6,7 @@ import { nf, today } from '../../lib/format.js';
 import { empty, panel, toast, gagal, openDialog, confirmDialog, notice } from '../../lib/ui.js';
 import { bacaSheet, unduhCSV } from '../../lib/files.js';
 import { pageHead } from '../../shell.js';
+import { panelNilaiTugas } from './nilaiTugas.js';
 import { statNilai, histogramHTML, ringkasStatHTML } from '../../components/views.js';
 
 /* urai lembar kerja menjadi baris + temuan validasi */
@@ -46,7 +47,8 @@ export async function nilai(el, ctx) {
         return `<tr><td data-l="Mata kuliah"><span class="hstack"><span class="dot" style="background:${warnaKelas(k)}"></span><b>${esc(k.kode)}</b> ${esc(k.nama)}${k.arsip ? ' <span class="badge plain">Arsip</span>' : ''}</span></td>
           <td data-l="Status"><span class="badge ${c}">${l}</span></td><td data-l="Mahasiswa" class="num">${rows.length || '—'}</td><td data-l="Rata-rata" class="num">${s ? nf(s.mean) : '—'}</td><td data-l="Median" class="num">${s ? nf(s.med) : '—'}</td>
           <td style="text-align:right">${rows.length ? `<button class="btn ghost sm" data-lihat="${k.id}">Kelola</button>` : `<button class="btn subtle sm" data-impor-k="${k.id}">Impor</button>`}</td></tr>`; }).join('')}</tbody></table></div>`
-      : empty({ ic: 'award', title: 'Belum ada mata kuliah' })}</section><div data-detail class="mt-24"></div>`;
+      : empty({ ic: 'award', title: 'Belum ada mata kuliah' })}</section><div data-detail class="mt-24"></div><div data-tugas class="mt-24"></div>`;
+  panelNilaiTugas(el.querySelector('[data-tugas]'), ctx);
   el.querySelector('[data-impor]').onclick = () => wizardImpor(ctx);
   el.querySelectorAll('[data-impor-k]').forEach(b => b.onclick = () => wizardImpor(ctx, b.dataset.imporK));
   el.querySelectorAll('[data-lihat]').forEach(b => b.onclick = () => { buka = b.dataset.lihat; detail(el.querySelector('[data-detail]'), ctx); el.querySelector('[data-detail]').scrollIntoView({ behavior: 'smooth' }); });
