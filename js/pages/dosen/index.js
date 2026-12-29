@@ -3,6 +3,7 @@ export { bimbingan } from './bimbingan.js';
 export { kalender } from './kalender.js';
 export { kursus, kursusDetail, pengumuman, materi } from './kursus.js';
 export { nilai } from './nilai.js';
+export { periksa } from './periksa.js';
 export { keaktifan } from './keaktifan.js';
 export { laporan } from './laporan.js';
 export { pengaturan } from './pengaturan.js';

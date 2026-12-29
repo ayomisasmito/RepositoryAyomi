@@ -13,7 +13,7 @@ export const NAV = {
   dosen: [
     ['', 'Ringkasan', 'home'], ['bimbingan', 'Bimbingan', 'users'], ['kalender', 'Kalender & jadwal', 'calendar'],
     ['kursus', 'Mata kuliah', 'book'], ['pengumuman', 'Pengumuman', 'megaphone'], ['materi', 'Materi', 'folder'],
-    ['nilai', 'Nilai', 'award'], ['keaktifan', 'Keaktifan', 'trophy'], ['laporan', 'Laporan', 'chart'], ['tulisan', 'Tulisan & galeri', 'sigma'], ['pengaturan', 'Pengaturan', 'settings']
+    ['nilai', 'Nilai', 'award'], ['periksa', 'Periksa AI', 'search'], ['keaktifan', 'Keaktifan', 'trophy'], ['laporan', 'Laporan', 'chart'], ['tulisan', 'Tulisan & galeri', 'sigma'], ['pengaturan', 'Pengaturan', 'settings']
   ]
 };
 

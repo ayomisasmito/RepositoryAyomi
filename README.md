@@ -16,7 +16,7 @@ js/lib/                    utilitas: dom, format tanggal, ikon, komponen UI, ber
 js/components/             komponen bersama: agenda, kalender, kursus, formulir, kode akses
 js/pages/publik/profil.js  profil akademik publik
 js/pages/mhs/index.js      9 halaman portal mahasiswa
-js/pages/dosen/*.js        10 halaman dasbor dosen
+js/pages/dosen/*.js        11 halaman dasbor dosen
 sql/migrasi_v7.sql         migrasi database (sudah mencakup v6)
 ```
 
@@ -62,6 +62,16 @@ tabel keaktifan dan nilai secara langsung (memang disengaja demi privasi).
 - Rumus ditulis seperti kalkulator (`x^2 + sin(2pi x)`) dan diurai tanpa `eval`. Rumus utama & isi memakai LaTeX
   (`$...$`, `$$...$$`) yang ditampilkan dengan KaTeX dari cdn.jsdelivr.net.
 - Halaman publik: `#/tulisan` dan `#/tulisan/<id>`.
+
+## Periksa AI
+
+- Dasbor → **Periksa AI**: pilih banyak berkas (.docx, .pdf, .txt, .md) atau tempel teks. Tidak perlu migrasi database.
+- Yang dicari: sisa balasan chatbot, tautan bertanda alat AI, sisa Markdown, sitasi yang tidak ada di daftar pustaka,
+  DOI yang tidak terdaftar atau judulnya berbeda, dan waktu penyuntingan Word. Gaya bahasa hanya petunjuk lemah.
+- Tidak ada skor persentase karena tidak bisa diandalkan. Hasil adalah bahan bertanya, bukan bukti pelanggaran.
+- Berkas dibaca di peramban dan tidak diunggah. Hasil hilang saat halaman dimuat ulang; gunakan Ekspor CSV.
+  Bila pemeriksaan DOI aktif, hanya nomor DOI yang dikirim ke doi.org dan Crossref.
+- Nama mahasiswa dikenali bila nama berkas memuat NIM.
 
 ## Publikasi, penelitian, pengabdian
 

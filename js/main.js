@@ -32,6 +32,7 @@ const ROUTES = [
   [/^dosen\/pengumuman$/, 'dosen', 'pengumuman', 'Pengumuman', Dz.pengumuman],
   [/^dosen\/materi$/, 'dosen', 'materi', 'Materi', Dz.materi],
   [/^dosen\/nilai$/, 'dosen', 'nilai', 'Nilai', Dz.nilai],
+  [/^dosen\/periksa$/, 'dosen', 'periksa', 'Periksa AI', Dz.periksa],
   [/^dosen\/keaktifan$/, 'dosen', 'keaktifan', 'Keaktifan', Dz.keaktifan],
   [/^dosen\/laporan$/, 'dosen', 'laporan', 'Laporan', Dz.laporan],
   [/^dosen\/tulisan$/, 'dosen', 'tulisan', 'Tulisan & galeri', Dz.tulisan],
